@@ -1,5 +1,9 @@
 # Brew Changelog
 
+## [Unreleased] - Brew Menu Bar upgrade count
+
+- **Brew Menu Bar** (the menu bar command, formerly Services Menu Bar) shows how many packages can be upgraded next to the number of running services, and lists those packages in a submenu. The check is reused for about 6 hours. This is the menu bar count only — it does not send a notification. Turn "Show upgrade count" off to keep the services menu as it was
+
 ## [Rex terminal] - 2026-12-11
 
 - New: Rex is a choice for the Terminal Application preference. Run in Terminal opens a new tab in the local Rex session that Rex shows. When Rex shows a session on a remote host, or no session, the command runs in a new session on this Mac
