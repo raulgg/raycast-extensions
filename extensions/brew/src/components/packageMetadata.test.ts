@@ -1,11 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-// Builds a Raycast Cache at import, which the test mock of @raycast/api lacks.
-vi.mock("../utils/outdated-dirty", () => ({
-  markOutdatedSnapshotDirty: () => undefined,
-  clearOutdatedSnapshotDirty: () => undefined,
-  isOutdatedSnapshotDirty: () => false,
-}));
 import { caskMetadataRows, formulaMetadataRows, type MetadataOptions } from "./packageMetadata";
 import type { Cask, Formula } from "../utils/types";
 
