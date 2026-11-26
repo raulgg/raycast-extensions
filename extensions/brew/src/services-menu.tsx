@@ -12,7 +12,7 @@
  * are headings, each name upgrades that package. All Upgrades · N holds
  * Upgrade All and Preview Upgrades, then Show Upgrades below the line, and
  * Pinned · N sits in that same section beside it. Pinned packages are not in
- * the package list; Unpin, one submenu down, is their only action.
+ * the package list. Opening one shows Unpin <name>, its only action.
  * At zero the section is Upgrades and Up to date is the only row besides
  * Pinned. Refresh stays alone in the footer when upgrades are pending.
  * Turning the upgrade count off drops the Upgrades section.
@@ -295,8 +295,8 @@ function UpgradesSection(props: {
 
 /**
  * Pinned packages are outdated but not pending: brew will not upgrade them
- * until unpinned. Unpin is their only action, one submenu deeper than the
- * package so a stray click cannot release a pin.
+ * until unpinned. Opening a package shows its actions directly, and Unpin is
+ * the only one.
  */
 function PinnedSubmenu(props: { results: OutdatedResults; sharedNames: Set<string>; onUnpinned: () => void }) {
   const formulae = props.results.formulae.filter((formula) => formula.pinned);
@@ -333,13 +333,11 @@ function PinnedPackageSubmenu(props: {
 }) {
   return (
     <MenuBarExtra.Submenu title={props.title} icon={Icon.Tack}>
-      <MenuBarExtra.Submenu title="Unpin" icon={Icon.TackDisabled}>
-        <MenuBarExtra.Item
-          title={`Unpin ${props.item.name}`}
-          icon={Icon.TackDisabled}
-          onAction={() => unpinPackage(props.item, props.kind, props.onUnpinned)}
-        />
-      </MenuBarExtra.Submenu>
+      <MenuBarExtra.Item
+        title={`Unpin ${props.item.name}`}
+        icon={Icon.TackDisabled}
+        onAction={() => unpinPackage(props.item, props.kind, props.onUnpinned)}
+      />
     </MenuBarExtra.Submenu>
   );
 }
