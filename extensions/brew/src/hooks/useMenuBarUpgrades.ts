@@ -9,7 +9,12 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { loadMenuBarUpgrades, peekMenuBarUpgrades, type MenuBarUpgradesLoad } from "../utils/menu-bar-upgrades";
+import {
+  loadMenuBarUpgrades,
+  peekMenuBarUpgrades,
+  withCurrentPins,
+  type MenuBarUpgradesLoad,
+} from "../utils/menu-bar-upgrades";
 import { readRemoved, subscribeRemoved, subtractRemoved } from "../utils/outdated-removed";
 import { clearFinishedRun, readLiveRun, readUpgradeRun, type UpgradeRunRecord } from "../utils/upgrade-run";
 import type { OutdatedResults } from "../utils/types";
@@ -90,7 +95,13 @@ export function useMenuBarUpgrades(enabled: boolean, greedy: boolean) {
     return loadMenuBarUpgrades({ enabled: true, greedy, force: true }).then(apply);
   }, [greedy, apply]);
 
-  return { ...state, refresh };
+  // After an unpin from the menu: the pin directories changed, the outdated
+  // list did not, so re-read pins instead of running `brew outdated`.
+  const rereadPins = useCallback(() => {
+    setState((current) => (current.data ? { ...current, data: withCurrentPins(current.data) } : current));
+  }, []);
+
+  return { ...state, refresh, rereadPins };
 }
 
 function initialState(enabled: boolean, greedy: boolean): MenuBarUpgradesState {

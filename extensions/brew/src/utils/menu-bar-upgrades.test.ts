@@ -29,6 +29,7 @@ const {
   menuBarPinnedCount,
   menuBarPinnedTitle,
   peekMenuBarUpgrades,
+  withCurrentPins,
   menuBarTitle,
   menuBarTooltip,
   menuBarUpgradeCount,
@@ -614,6 +615,22 @@ describe("menu bar pins", () => {
     if (reused.status !== "cached") throw new Error(`expected cached, got ${reused.status}`);
     expect(upgradeNames(reused.results)).toEqual(["openssl@3", "visual-studio-code"]);
     expect(menuBarPinnedCount(reused.results)).toBe(0);
+  });
+
+  it("re-reads pins on a list already on screen, without calling brew", async () => {
+    pinOnDisk(["wget"]);
+    execBrew.mockResolvedValue(outdatedResult());
+    const shown = await loadMenuBarUpgrades({ enabled: true, greedy: false, now: 1_000 });
+    if (shown.status !== "fetched") throw new Error(`expected fetched, got ${shown.status}`);
+    execBrew.mockClear();
+    pinOnDisk([]);
+
+    const unpinned = withCurrentPins(shown.results);
+
+    expect(execBrew).not.toHaveBeenCalled();
+    expect(menuBarPinnedCount(shown.results)).toBe(1);
+    expect(menuBarUpgradeCount(unpinned)).toBe(3);
+    expect(menuBarPinnedCount(unpinned)).toBe(0);
   });
 
   it("titles the pinned submenu with its count", () => {
