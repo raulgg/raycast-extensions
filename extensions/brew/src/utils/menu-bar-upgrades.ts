@@ -101,15 +101,12 @@ export function menuBarTooltip(runningServices: number, upgradeCount: number | u
 }
 
 /**
- * Upgrades section title. The count is on the title when it is above zero
- * (`Upgrades · 3 outdated`). At zero the title is just `Upgrades` and the section's
- * only row is "Up to date".
+ * Upgrades section title. Always `Upgrades`: All Upgrades · N already shows
+ * the total, and Formulae · N / Casks · M show each kind's unpinned count.
+ * At zero the section is the same title and its only row is "Up to date".
  */
-export function menuBarUpgradesSectionTitle(upgradeCount: number): string {
-  if (upgradeCount <= 0) {
-    return "Upgrades";
-  }
-  return `Upgrades \u00b7 ${upgradeCount} outdated`;
+export function menuBarUpgradesSectionTitle(): string {
+  return "Upgrades";
 }
 
 /**
@@ -148,6 +145,18 @@ export function menuBarPinnedTitle(pinnedCount: number): string {
 /** Same shape as the Pinned submenu: the name, a middle dot, the count. */
 export function menuBarAllUpgradesTitle(upgradeCount: number): string {
   return `All Upgrades \u00b7 ${upgradeCount}`;
+}
+
+/**
+ * Kind headings in the pending list. The count is unpinned packages of that
+ * kind only. A zero count is not a heading: the menu omits the row.
+ */
+export function menuBarFormulaeTitle(count: number): string {
+  return `Formulae \u00b7 ${count}`;
+}
+
+export function menuBarCasksTitle(count: number): string {
+  return `Casks \u00b7 ${count}`;
 }
 
 /** Copies of the rows with `pinned` taken from Homebrew's pin directories. */

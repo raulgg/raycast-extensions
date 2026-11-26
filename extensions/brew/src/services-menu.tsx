@@ -8,10 +8,12 @@
  * for about 1 hour (`menu-bar-upgrades`), and "Refresh upgrades" fetches
  * immediately. Neither path runs `brew update`. Service names stay on the
  * first screen. Start, Stop, Restart, and Manage Services live in All
- * Services. Pending packages share one Upgrades section: Formulae and Casks
- * are headings, each name upgrades that package. All Upgrades · N holds
- * Upgrade All and Preview Upgrades, then Show Upgrades below the line, and
- * Pinned · N sits in that same section beside it. An unpinned package also
+ * Services. Pending packages share one Upgrades section. The section title
+ * stays Upgrades; All Upgrades · N holds the total, with Upgrade All and
+ * Preview Upgrades, then Show Upgrades below the line, and Pinned · N sits
+ * in that same section beside it. Formulae · N and Casks · M head the
+ * unpinned packages of that kind, and each name upgrades that package. A
+ * kind with nothing unpinned has no heading. An unpinned package also
  * offers Pin, in that same submenu. Pinned packages are not in the package
  * list. Opening one shows Unpin <name>, its only action.
  * At zero the section is Upgrades and Up to date is the only row besides
@@ -57,6 +59,8 @@ import {
 import {
   menuBarServicesSectionTitle,
   menuBarAllUpgradesTitle,
+  menuBarCasksTitle,
+  menuBarFormulaeTitle,
   menuBarPinnedCount,
   menuBarPinnedTitle,
   menuBarTitle,
@@ -208,7 +212,7 @@ function UpgradesSection(props: {
     const formulae = props.results.formulae.filter((formula) => !formula.pinned);
     const casks = props.results.casks.filter((cask) => !cask.pinned);
     return (
-      <MenuBarExtra.Section title={menuBarUpgradesSectionTitle(count)}>
+      <MenuBarExtra.Section title={menuBarUpgradesSectionTitle()}>
         {props.error && <UpgradeFailureItem error={props.error} onRefresh={props.onReload} />}
         <MenuBarExtra.Submenu title={menuBarAllUpgradesTitle(count)}>
           {props.liveRun ? (
@@ -253,7 +257,7 @@ function UpgradesSection(props: {
         </MenuBarExtra.Submenu>
         {pinned}
 
-        {formulae.length > 0 && <MenuBarExtra.Item title="Formulae" />}
+        {formulae.length > 0 && <MenuBarExtra.Item title={menuBarFormulaeTitle(formulae.length)} />}
         {formulae.map((formula) => (
           <PackageUpgradeSubmenu
             key={`formula:${formula.name}`}
@@ -266,7 +270,7 @@ function UpgradesSection(props: {
           />
         ))}
 
-        {casks.length > 0 && <MenuBarExtra.Item title="Casks" />}
+        {casks.length > 0 && <MenuBarExtra.Item title={menuBarCasksTitle(casks.length)} />}
         {casks.map((cask) => (
           <PackageUpgradeSubmenu
             key={`cask:${cask.name}`}
@@ -288,7 +292,7 @@ function UpgradesSection(props: {
     return null;
   }
   return (
-    <MenuBarExtra.Section title="Upgrades">
+    <MenuBarExtra.Section title={menuBarUpgradesSectionTitle()}>
       {upToDate && <MenuBarExtra.Item title="Up to date" icon={UP_TO_DATE_ICON} />}
       {failed && props.error && <UpgradeFailureItem error={props.error} onRefresh={props.onReload} />}
       {checking && <MenuBarExtra.Item title="Checking upgrades…" />}
