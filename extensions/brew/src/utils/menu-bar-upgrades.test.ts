@@ -27,6 +27,7 @@ function pinOnDisk(formulae: string[], casks: string[] = []) {
 const {
   loadMenuBarUpgrades,
   menuBarPinnedCount,
+  menuBarAllUpgradesTitle,
   menuBarPinnedTitle,
   peekMenuBarUpgrades,
   withCurrentPins,
@@ -635,5 +636,9 @@ describe("menu bar pins", () => {
 
   it("titles the pinned submenu with its count", () => {
     expect(menuBarPinnedTitle(4)).toBe("Pinned \u00b7 4");
+  });
+
+  it("titles All Upgrades with the pending count, in the same shape", () => {
+    expect(menuBarAllUpgradesTitle(3)).toBe("All Upgrades \u00b7 3");
   });
 });

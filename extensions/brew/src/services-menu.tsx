@@ -9,10 +9,10 @@
  * immediately. Neither path runs `brew update`. Service names stay on the
  * first screen. Start, Stop, Restart, and Manage Services live in All
  * Services. Pending packages share one Upgrades section: Formulae and Casks
- * are headings, each name upgrades that package, and All Upgrades holds
- * Upgrade All and Preview Upgrades, then Show Upgrades below the line.
- * Pinned packages are not counted and sit only in one Pinned submenu at the
- * end of the section, where Unpin, one submenu down, is their only action.
+ * are headings, each name upgrades that package. All Upgrades · N holds
+ * Upgrade All and Preview Upgrades, then Show Upgrades below the line, and
+ * Pinned · N sits in that same section beside it. Pinned packages are not in
+ * the package list; Unpin, one submenu down, is their only action.
  * At zero the section is Upgrades and Up to date is the only row besides
  * Pinned. Refresh stays alone in the footer when upgrades are pending.
  * Turning the upgrade count off drops the Upgrades section.
@@ -54,6 +54,7 @@ import {
 } from "./components/palette";
 import {
   menuBarServicesSectionTitle,
+  menuBarAllUpgradesTitle,
   menuBarPinnedCount,
   menuBarPinnedTitle,
   menuBarTitle,
@@ -207,7 +208,7 @@ function UpgradesSection(props: {
     return (
       <MenuBarExtra.Section title={menuBarUpgradesSectionTitle(count)}>
         {props.error && <UpgradeFailureItem error={props.error} onRefresh={props.onReload} />}
-        <MenuBarExtra.Submenu title="All Upgrades">
+        <MenuBarExtra.Submenu title={menuBarAllUpgradesTitle(count)}>
           {props.liveRun ? (
             <>
               <MenuBarExtra.Item title="Upgrade in progress" icon={IN_PROGRESS_ICON} />
@@ -248,6 +249,7 @@ function UpgradesSection(props: {
             />
           </MenuBarExtra.Section>
         </MenuBarExtra.Submenu>
+        {pinned}
 
         {formulae.length > 0 && <MenuBarExtra.Item title="Formulae" />}
         {formulae.map((formula) => (
@@ -272,7 +274,6 @@ function UpgradesSection(props: {
             upgrading={packageStatus(props.liveRun, cask.name, true) === "upgrading"}
           />
         ))}
-        {pinned}
       </MenuBarExtra.Section>
     );
   }

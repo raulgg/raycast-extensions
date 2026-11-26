@@ -145,6 +145,11 @@ export function menuBarPinnedTitle(pinnedCount: number): string {
   return `Pinned \u00b7 ${pinnedCount}`;
 }
 
+/** Same shape as the Pinned submenu: the name, a middle dot, the count. */
+export function menuBarAllUpgradesTitle(upgradeCount: number): string {
+  return `All Upgrades \u00b7 ${upgradeCount}`;
+}
+
 /** Copies of the rows with `pinned` taken from Homebrew's pin directories. */
 export function applyPins(
   results: OutdatedResults,
