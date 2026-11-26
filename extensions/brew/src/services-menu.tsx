@@ -11,8 +11,9 @@
  * Services. Pending packages share one Upgrades section: Formulae and Casks
  * are headings, each name upgrades that package. All Upgrades · N holds
  * Upgrade All and Preview Upgrades, then Show Upgrades below the line, and
- * Pinned · N sits in that same section beside it. Pinned packages are not in
- * the package list. Opening one shows Unpin <name>, its only action.
+ * Pinned · N sits in that same section beside it. An unpinned package also
+ * offers Pin, in that same submenu. Pinned packages are not in the package
+ * list. Opening one shows Unpin <name>, its only action.
  * At zero the section is Upgrades and Up to date is the only row besides
  * Pinned. Refresh stays alone in the footer when upgrades are pending.
  * Turning the upgrade count off drops the Upgrades section.
@@ -24,6 +25,7 @@ import { Color, getPreferenceValues, Icon, LaunchType, MenuBarExtra, launchComma
 import {
   ALL_SERVICES,
   applyServiceAction,
+  brewPin,
   brewServiceIsRunning,
   brewUnpin,
   ensureError,
@@ -151,7 +153,7 @@ export default function Command() {
           error={upgrades.error}
           isLoading={upgrades.isLoading}
           onReload={() => upgrades.refresh()}
-          onUnpinned={upgrades.rereadPins}
+          onPinsChanged={upgrades.rereadPins}
           liveRun={upgrades.liveRun}
         />
       )}
@@ -190,7 +192,7 @@ function UpgradesSection(props: {
   error: Error | undefined;
   isLoading: boolean;
   onReload: () => Promise<void>;
-  onUnpinned: () => void;
+  onPinsChanged: () => void;
   liveRun?: UpgradeRunRecord;
 }) {
   const count = props.results ? menuBarUpgradeCount(props.results) : 0;
@@ -200,7 +202,7 @@ function UpgradesSection(props: {
       .map((formula) => formula.name),
   );
   const pinned = props.results && menuBarPinnedCount(props.results) > 0 && (
-    <PinnedSubmenu results={props.results} sharedNames={sharedNames} onUnpinned={props.onUnpinned} />
+    <PinnedSubmenu results={props.results} sharedNames={sharedNames} onPinsChanged={props.onPinsChanged} />
   );
   if (props.results && count > 0) {
     const formulae = props.results.formulae.filter((formula) => !formula.pinned);
@@ -259,6 +261,7 @@ function UpgradesSection(props: {
             kind="formula"
             title={sharedNames.has(formula.name) ? `${formula.name} (formula)` : formula.name}
             onReload={props.onReload}
+            onPinned={props.onPinsChanged}
             upgrading={packageStatus(props.liveRun, formula.name, false) === "upgrading"}
           />
         ))}
@@ -271,6 +274,7 @@ function UpgradesSection(props: {
             kind="cask"
             title={sharedNames.has(cask.name) ? `${cask.name} (cask)` : cask.name}
             onReload={props.onReload}
+            onPinned={props.onPinsChanged}
             upgrading={packageStatus(props.liveRun, cask.name, true) === "upgrading"}
           />
         ))}
@@ -298,7 +302,7 @@ function UpgradesSection(props: {
  * until unpinned. Opening a package shows its actions directly, and Unpin is
  * the only one.
  */
-function PinnedSubmenu(props: { results: OutdatedResults; sharedNames: Set<string>; onUnpinned: () => void }) {
+function PinnedSubmenu(props: { results: OutdatedResults; sharedNames: Set<string>; onPinsChanged: () => void }) {
   const formulae = props.results.formulae.filter((formula) => formula.pinned);
   const casks = props.results.casks.filter((cask) => cask.pinned);
   return (
@@ -309,7 +313,7 @@ function PinnedSubmenu(props: { results: OutdatedResults; sharedNames: Set<strin
           item={formula}
           kind="formula"
           title={props.sharedNames.has(formula.name) ? `${formula.name} (formula)` : formula.name}
-          onUnpinned={props.onUnpinned}
+          onPinsChanged={props.onPinsChanged}
         />
       ))}
       {casks.map((cask) => (
@@ -318,7 +322,7 @@ function PinnedSubmenu(props: { results: OutdatedResults; sharedNames: Set<strin
           item={cask}
           kind="cask"
           title={props.sharedNames.has(cask.name) ? `${cask.name} (cask)` : cask.name}
-          onUnpinned={props.onUnpinned}
+          onPinsChanged={props.onPinsChanged}
         />
       ))}
     </MenuBarExtra.Submenu>
@@ -329,24 +333,35 @@ function PinnedPackageSubmenu(props: {
   item: OutdatedFormula | OutdatedCask;
   kind: PinKind;
   title: string;
-  onUnpinned: () => void;
+  onPinsChanged: () => void;
 }) {
   return (
     <MenuBarExtra.Submenu title={props.title} icon={Icon.Tack}>
       <MenuBarExtra.Item
         title={`Unpin ${props.item.name}`}
         icon={Icon.TackDisabled}
-        onAction={() => unpinPackage(props.item, props.kind, props.onUnpinned)}
+        onAction={() => unpinPackage(props.item, props.kind, props.onPinsChanged)}
       />
     </MenuBarExtra.Submenu>
   );
 }
 
-async function unpinPackage(item: OutdatedFormula | OutdatedCask, kind: PinKind, onUnpinned: () => void) {
+async function pinPackage(item: OutdatedFormula | OutdatedCask, kind: PinKind, onPinsChanged: () => void) {
+  try {
+    // A copy: brewPin flips `pinned` on what it is given, and this row is React state.
+    const mayAutoUpdate = await brewPin({ ...item }, kind);
+    onPinsChanged();
+    await showHUD(mayAutoUpdate ? `Pinned ${item.name}. It may still update itself` : `Pinned ${item.name}`);
+  } catch (err) {
+    await showHUD(`Failed to pin ${item.name}: ${getErrorMessage(ensureError(err))}`);
+  }
+}
+
+async function unpinPackage(item: OutdatedFormula | OutdatedCask, kind: PinKind, onPinsChanged: () => void) {
   try {
     // A copy: brewUnpin flips `pinned` on what it is given, and this row is React state.
     await brewUnpin({ ...item }, kind);
-    onUnpinned();
+    onPinsChanged();
     await showHUD(`Unpinned ${item.name}`);
   } catch (err) {
     await showHUD(`Failed to unpin ${item.name}: ${getErrorMessage(ensureError(err))}`);
@@ -366,6 +381,7 @@ function PackageUpgradeSubmenu(props: {
   kind: "formula" | "cask";
   title: string;
   onReload: () => Promise<void>;
+  onPinned: () => void;
   upgrading?: boolean;
 }) {
   const version = versionLabel(props.item);
@@ -393,6 +409,11 @@ function PackageUpgradeSubmenu(props: {
             context: { mode: "preview", target: props.item },
           })
         }
+      />
+      <MenuBarExtra.Item
+        title={`Pin ${props.item.name}`}
+        icon={Icon.Tack}
+        onAction={() => pinPackage(props.item, props.kind, props.onPinned)}
       />
     </MenuBarExtra.Submenu>
   );
