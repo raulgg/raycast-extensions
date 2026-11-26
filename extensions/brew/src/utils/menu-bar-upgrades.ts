@@ -166,7 +166,7 @@ function withPinned<T extends { pinned: boolean }>(item: T, pinned: boolean): T 
  * reported: this is display only, and the upgrade paths read pins themselves
  * and fail closed.
  */
-function withCurrentPins(results: OutdatedResults): OutdatedResults {
+export function withCurrentPins(results: OutdatedResults): OutdatedResults {
   try {
     return applyPins(results, brewPinnedIdentifiersSync());
   } catch (err) {
