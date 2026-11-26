@@ -148,8 +148,8 @@ export function menuBarAllUpgradesTitle(upgradeCount: number): string {
 }
 
 /**
- * Kind headings in the pending list. The count is unpinned packages of that
- * kind only. A zero count is not a heading: the menu omits the row.
+ * Kind submenus in the pending list. The count is unpinned packages of that
+ * kind only. A zero count is not shown: the menu omits the submenu.
  */
 export function menuBarFormulaeTitle(count: number): string {
   return `Formulae \u00b7 ${count}`;
