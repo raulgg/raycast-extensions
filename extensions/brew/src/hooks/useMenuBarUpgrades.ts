@@ -95,8 +95,8 @@ export function useMenuBarUpgrades(enabled: boolean, greedy: boolean) {
     return loadMenuBarUpgrades({ enabled: true, greedy, force: true }).then(apply);
   }, [greedy, apply]);
 
-  // After an unpin from the menu: the pin directories changed, the outdated
-  // list did not, so re-read pins instead of running `brew outdated`.
+  // After a pin or unpin from the menu: the pin directories changed, the
+  // outdated list did not, so re-read pins instead of running `brew outdated`.
   const rereadPins = useCallback(() => {
     setState((current) => (current.data ? { ...current, data: withCurrentPins(current.data) } : current));
   }, []);
