@@ -9,13 +9,10 @@
  * immediately. Neither path runs `brew update`. Service names stay on the
  * first screen. Start, Stop, Restart, and Manage Services live in All
  * Services. Pending packages share one Upgrades section. The section title
- * stays Upgrades; All Upgrades · N holds the total, with Upgrade All and
- * Preview Upgrades, then Show Upgrades below the line, and Pinned · N sits
- * in that same section beside it. Formulae · N and Casks · M head the
- * unpinned packages of that kind, and each name upgrades that package. A
- * kind with nothing unpinned has no heading. An unpinned package also
- * offers Pin, in that same submenu. Pinned packages are not in the package
- * list. Opening one shows Unpin <name>, its only action.
+ * stays Upgrades. All Upgrades · N, Formulae · N, and Casks · M are
+ * submenus, and Pinned · M follows them. A kind with nothing unpinned is
+ * omitted. Inside a kind, each package opens onto Upgrade, Preview Upgrade,
+ * and Pin. Opening a pinned package shows Unpin <name>, its only action.
  * At zero the section is Upgrades and Up to date is the only row besides
  * Pinned. Refresh stays alone in the footer when upgrades are pending.
  * Turning the upgrade count off drops the Upgrades section.
@@ -255,33 +252,27 @@ function UpgradesSection(props: {
             />
           </MenuBarExtra.Section>
         </MenuBarExtra.Submenu>
-        {pinned}
-
-        {formulae.length > 0 && <MenuBarExtra.Item title={menuBarFormulaeTitle(formulae.length)} />}
-        {formulae.map((formula) => (
-          <PackageUpgradeSubmenu
-            key={`formula:${formula.name}`}
-            item={formula}
+        {formulae.length > 0 && (
+          <KindSubmenu
+            title={menuBarFormulaeTitle(formulae.length)}
+            items={formulae}
             kind="formula"
-            title={sharedNames.has(formula.name) ? `${formula.name} (formula)` : formula.name}
             onReload={props.onReload}
             onPinned={props.onPinsChanged}
-            upgrading={packageStatus(props.liveRun, formula.name, false) === "upgrading"}
+            liveRun={props.liveRun}
           />
-        ))}
-
-        {casks.length > 0 && <MenuBarExtra.Item title={menuBarCasksTitle(casks.length)} />}
-        {casks.map((cask) => (
-          <PackageUpgradeSubmenu
-            key={`cask:${cask.name}`}
-            item={cask}
+        )}
+        {casks.length > 0 && (
+          <KindSubmenu
+            title={menuBarCasksTitle(casks.length)}
+            items={casks}
             kind="cask"
-            title={sharedNames.has(cask.name) ? `${cask.name} (cask)` : cask.name}
             onReload={props.onReload}
             onPinned={props.onPinsChanged}
-            upgrading={packageStatus(props.liveRun, cask.name, true) === "upgrading"}
+            liveRun={props.liveRun}
           />
-        ))}
+        )}
+        {pinned}
       </MenuBarExtra.Section>
     );
   }
@@ -298,6 +289,38 @@ function UpgradesSection(props: {
       {checking && <MenuBarExtra.Item title="Checking upgrades…" />}
       {pinned}
     </MenuBarExtra.Section>
+  );
+}
+
+/**
+ * One kind of unpinned package. The parent row shows the kind count, and
+ * turns to the in-progress icon while any package in it is upgrading.
+ * Formulae and casks are separate menus, so a shared name needs no suffix.
+ */
+function KindSubmenu(props: {
+  title: string;
+  items: (OutdatedFormula | OutdatedCask)[];
+  kind: "formula" | "cask";
+  onReload: () => Promise<void>;
+  onPinned: () => void;
+  liveRun?: UpgradeRunRecord;
+}) {
+  const isCask = props.kind === "cask";
+  const upgrading = props.items.some((item) => packageStatus(props.liveRun, item.name, isCask) === "upgrading");
+  return (
+    <MenuBarExtra.Submenu title={props.title} icon={upgrading ? IN_PROGRESS_ICON : UPDATE_AVAILABLE_ICON}>
+      {props.items.map((item) => (
+        <PackageUpgradeSubmenu
+          key={`${props.kind}:${item.name}`}
+          item={item}
+          kind={props.kind}
+          title={item.name}
+          onReload={props.onReload}
+          onPinned={props.onPinned}
+          upgrading={packageStatus(props.liveRun, item.name, isCask) === "upgrading"}
+        />
+      ))}
+    </MenuBarExtra.Submenu>
   );
 }
 
