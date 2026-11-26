@@ -28,6 +28,8 @@ const {
   loadMenuBarUpgrades,
   menuBarPinnedCount,
   menuBarAllUpgradesTitle,
+  menuBarCasksTitle,
+  menuBarFormulaeTitle,
   menuBarPinnedTitle,
   peekMenuBarUpgrades,
   withCurrentPins,
@@ -91,10 +93,8 @@ describe("menu bar title", () => {
     expect(menuBarTooltip(0, 3)).toBe("0 services running \u00b7 3 upgrades");
   });
 
-  it("puts the upgrade count on the section title and leaves it plain at zero", () => {
-    expect(menuBarUpgradesSectionTitle(0)).toBe("Upgrades");
-    expect(menuBarUpgradesSectionTitle(1)).toBe("Upgrades \u00b7 1 outdated");
-    expect(menuBarUpgradesSectionTitle(3)).toBe("Upgrades \u00b7 3 outdated");
+  it("leaves the Upgrades section title plain, since All Upgrades carries the total", () => {
+    expect(menuBarUpgradesSectionTitle()).toBe("Upgrades");
   });
 
   it("puts running and error counts on the services section title", () => {
@@ -222,7 +222,7 @@ describe("menu bar upgrade fetch", () => {
     expect(execBrew).toHaveBeenCalledTimes(1);
     if (refreshed.status === "fetched") {
       expect(menuBarUpgradeCount(refreshed.results)).toBe(0);
-      expect(menuBarUpgradesSectionTitle(menuBarUpgradeCount(refreshed.results))).toBe("Upgrades");
+      expect(menuBarUpgradesSectionTitle()).toBe("Upgrades");
     }
   });
 
@@ -247,14 +247,14 @@ describe("menu bar upgrade fetch", () => {
 
     expect(failed.status).toBe("failed");
     if (failed.status === "failed") {
-      expect(upgradeNames(failed.results ?? { formulae: [], casks: [] })).toEqual([
-        "wget",
-        "openssl@3",
-        "visual-studio-code",
-      ]);
-      expect(menuBarUpgradesSectionTitle(menuBarUpgradeCount(failed.results ?? { formulae: [], casks: [] }))).toBe(
-        "Upgrades \u00b7 2 outdated",
-      );
+      const kept = failed.results;
+      expect(kept).toBeDefined();
+      if (!kept) return;
+      expect(upgradeNames(kept)).toEqual(["wget", "openssl@3", "visual-studio-code"]);
+      expect(menuBarUpgradeCount(kept)).toBe(2);
+      expect(menuBarUpgradesSectionTitle()).toBe("Upgrades");
+      expect(menuBarFormulaeTitle(kept.formulae.filter((formula) => !formula.pinned).length)).toBe("Formulae \u00b7 1");
+      expect(menuBarCasksTitle(kept.casks.filter((cask) => !cask.pinned).length)).toBe("Casks \u00b7 1");
     }
     execBrew.mockClear();
 
@@ -640,5 +640,10 @@ describe("menu bar pins", () => {
 
   it("titles All Upgrades with the pending count, in the same shape", () => {
     expect(menuBarAllUpgradesTitle(3)).toBe("All Upgrades \u00b7 3");
+  });
+
+  it("titles Formulae and Casks with their own unpinned counts", () => {
+    expect(menuBarFormulaeTitle(2)).toBe("Formulae \u00b7 2");
+    expect(menuBarCasksTitle(1)).toBe("Casks \u00b7 1");
   });
 });
