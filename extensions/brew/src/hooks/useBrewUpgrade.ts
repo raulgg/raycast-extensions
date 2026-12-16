@@ -16,9 +16,6 @@ import {
   type UpgradePackage,
   type UpgradePackageStatus,
 } from "../utils";
-import { showHUD, showToast, Toast } from "@raycast/api";
-import { isBackgroundLaunch } from "../utils/toast";
-import { readLiveRun } from "../utils/upgrade-run";
 import { runTrackedOutdatedUpgrade } from "../utils/tracked-upgrade";
 
 /** Upgrade status of a package. */
@@ -35,7 +32,8 @@ export interface BrewUpgrade {
   isUpgrading: boolean;
   /**
    * Upgrade the outdated packages, restricted to `selection` when given.
-   * Does nothing if an upgrade is already running.
+   * Does nothing if this hook already has a batch running. Another upgrade,
+   * from another row or the menu bar, is not this batch.
    */
   upgradeAll: (selection?: UpgradePackage[]) => Promise<void>;
   /** Set the status of a single package, e.g. when upgraded individually */
@@ -72,17 +70,11 @@ export function useBrewUpgrade(): BrewUpgrade {
 
   const upgradeAll = useCallback(
     async (selection?: UpgradePackage[]) => {
-      // Homebrew does not support concurrent upgrades
+      // This hook has one abort controller. A second batch from the same
+      // view would steal it. A different package's upgrade does not come
+      // through here, so it is not refused.
       if (isUpgradingRef.current) {
         actionsLogger.log("Upgrade already running, skipping duplicate call");
-        return;
-      }
-      if (await readLiveRun()) {
-        if (isBackgroundLaunch()) {
-          await showHUD("An upgrade is already running");
-        } else {
-          await showToast({ style: Toast.Style.Failure, title: "An upgrade is already running" });
-        }
         return;
       }
       isUpgradingRef.current = true;

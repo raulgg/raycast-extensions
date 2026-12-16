@@ -23,7 +23,6 @@ import {
   claimRun,
   isCancelRequested,
   queueRun,
-  readLiveRun,
   readUpgradeRun,
   writeUpgradeRun,
   type UpgradeRunPackage,
@@ -44,11 +43,6 @@ export async function execUpgrade(
   const packageName = cask ? item.token : brewIdentifier(item);
   let claimed: UpgradeRunRecord | undefined;
   if (track) {
-    if (await readLiveRun()) {
-      if (isBackgroundLaunch()) await showHUD("An upgrade is already running");
-      else await showToast({ style: Toast.Style.Failure, title: "An upgrade is already running" });
-      return "aborted";
-    }
     const queued = await queueRun({
       scope: "one",
       selection: [{ name: packageName, isCask: cask }],
@@ -73,8 +67,8 @@ export async function execUpgrade(
       if (!runId) return;
       void (async () => {
         if (await isCancelRequested(runId)) handle.abort?.abort();
-        const current = await readUpgradeRun();
-        if (!current || current.id !== runId || current.phase !== "running") return;
+        const current = await readUpgradeRun(runId);
+        if (!current || current.phase !== "running") return;
         await writeUpgradeRun({ ...current, heartbeatAt: Date.now() });
       })();
     }, TICK_MS);
@@ -123,8 +117,8 @@ export async function execUpgrade(
   } finally {
     if (timer) clearInterval(timer);
     if (claimed) {
-      const current = await readUpgradeRun();
-      if (current && current.id === claimed.id && current.owner === "in-view") {
+      const current = await readUpgradeRun(claimed.id);
+      if (current && current.owner === "in-view") {
         const phase = handle.abort?.signal.aborted ? "canceled" : outcome === "failed" ? "failed" : "done";
         const status = outcome === "upgraded" ? "upgraded" : outcome === "skipped" ? "skipped" : "failed";
         await writeUpgradeRun({

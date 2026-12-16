@@ -3,14 +3,7 @@ import { ensureTrusted } from "./trust";
 import { BUSY, inFlightKey, inFlightLabel, runClaimed, useInFlight } from "../utils/inFlight";
 import { BusyAction, packageKey } from "./busy";
 import { execUpgrade } from "../utils/upgrade-one";
-import {
-  claimRun,
-  isCancelRequested,
-  queueRun,
-  readLiveRun,
-  readUpgradeRun,
-  writeUpgradeRun,
-} from "../utils/upgrade-run";
+import { claimRun, isCancelRequested, queueRun, readUpgradeRun, writeUpgradeRun } from "../utils/upgrade-run";
 import {
   type BrewProgress,
   brewInstallWithProgress,
@@ -879,11 +872,6 @@ export async function upgradeOnePackage(item: Cask | Nameable): Promise<boolean>
  * guessing which names finished would drop the wrong rows.
  */
 export async function upgradeAll(): Promise<boolean> {
-  if (await readLiveRun()) {
-    if (isBackgroundLaunch()) await showHUD("An upgrade is already running");
-    else await showToast({ style: Toast.Style.Failure, title: "An upgrade is already running" });
-    return false;
-  }
   const queued = await queueRun({ scope: "all", selection: [], packages: [] });
   const claimed = await claimRun(queued.id, "upgrade-all");
   if (!claimed) return false;
@@ -896,8 +884,8 @@ export async function upgradeAll(): Promise<boolean> {
   const timer = setInterval(() => {
     void (async () => {
       if (await isCancelRequested(claimed.id)) handle.abort?.abort();
-      const current = await readUpgradeRun();
-      if (!current || current.id !== claimed.id || current.phase !== "running") return;
+      const current = await readUpgradeRun(claimed.id);
+      if (!current || current.phase !== "running") return;
       await writeUpgradeRun({ ...current, heartbeatAt: Date.now() });
     })();
   }, 1000);
@@ -915,8 +903,8 @@ export async function upgradeAll(): Promise<boolean> {
     return false;
   } finally {
     clearInterval(timer);
-    const current = await readUpgradeRun();
-    if (current && current.id === claimed.id && current.owner === "upgrade-all") {
+    const current = await readUpgradeRun(claimed.id);
+    if (current && current.owner === "upgrade-all") {
       await writeUpgradeRun({ ...current, phase, heartbeatAt: Date.now() });
     }
   }

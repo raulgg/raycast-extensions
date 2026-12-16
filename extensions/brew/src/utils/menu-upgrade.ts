@@ -3,24 +3,17 @@
  *
  * The click prepares, writes one queued record, and launches the worker. It
  * does not wait for brew: the menu process is unloaded when the action
- * settles. A live run, or a prepare that declined, leaves no record and does
- * not launch.
+ * settles. A prepare that declined leaves no record and does not launch.
+ * A run already in progress does not: another package may be queued beside it.
  */
 
 import type { UpgradePackage, UpgradeSummary } from "./brew/upgrade";
 import { relaunchServicesMenu } from "./relaunch-menu";
-import {
-  deleteUpgradeRun,
-  queueRun,
-  type UpgradeRunPackage,
-  type UpgradeRunRecord,
-  type UpgradeRunScope,
-} from "./upgrade-run";
+import { deleteUpgradeRun, queueRun, type UpgradeRunPackage, type UpgradeRunScope } from "./upgrade-run";
 
 export type PrepareDecision = { status: "ready" } | { status: "skipped"; refresh?: boolean } | { status: "aborted" };
 
 export interface MenuUpgradeClick {
-  live: UpgradeRunRecord | undefined;
   scope: UpgradeRunScope;
   /** Omitted for Upgrade All. A one-package click always has one. */
   prepare?: PrepareDecision;
@@ -43,11 +36,8 @@ export function packagesToForget(summary: UpgradeSummary): UpgradePackage[] {
 
 export async function queueMenuUpgrade(
   click: MenuUpgradeClick,
-  launch: () => Promise<void>,
+  launch: (runId: string) => Promise<void>,
 ): Promise<MenuUpgradeResult> {
-  if (click.live) {
-    return { launched: false, refresh: false, hud: "An upgrade is already running" };
-  }
   if (click.prepare && click.prepare.status !== "ready") {
     return {
       launched: false,
@@ -62,7 +52,7 @@ export async function queueMenuUpgrade(
     now: click.now,
   });
   try {
-    await launch();
+    await launch(queued.id);
   } catch {
     await deleteUpgradeRun(queued.id);
     return { launched: false, refresh: false, hud: "Could not start the upgrade" };

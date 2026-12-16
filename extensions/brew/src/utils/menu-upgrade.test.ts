@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LocalStorage } from "@raycast/api";
 import { forgetUpgraded, readRemoved } from "./outdated-removed";
 import { packagesToForget, queueMenuUpgrade } from "./menu-upgrade";
-import { queueRun, readUpgradeRun, UPGRADE_RUN_KEY } from "./upgrade-run";
+import { queueRun, readUpgradeRun, readUpgradeRuns } from "./upgrade-run";
 
 const wget = { name: "wget", isCask: false };
 const docker = { name: "docker", isCask: true };
@@ -21,7 +21,6 @@ describe("queueMenuUpgrade", () => {
 
     const skipped = await queueMenuUpgrade(
       {
-        live: undefined,
         scope: "one",
         prepare: { status: "skipped" },
         selection: [wget],
@@ -31,7 +30,6 @@ describe("queueMenuUpgrade", () => {
     );
     const aborted = await queueMenuUpgrade(
       {
-        live: undefined,
         scope: "one",
         prepare: { status: "aborted" },
         selection: [wget],
@@ -46,14 +44,12 @@ describe("queueMenuUpgrade", () => {
     expect(await readUpgradeRun()).toBeUndefined();
   });
 
-  it("does not write when a run is live", async () => {
+  it("queues another run while one is live", async () => {
     await queueRun({ id: "live", scope: "one", selection: [wget], packages: [wget], now: Date.now() });
-    const live = await readUpgradeRun();
     const launch = vi.fn();
 
     const result = await queueMenuUpgrade(
       {
-        live,
         scope: "all",
         selection: [wget, docker],
         packages: [wget, docker],
@@ -61,11 +57,13 @@ describe("queueMenuUpgrade", () => {
       launch,
     );
 
-    expect(result).toEqual({ launched: false, refresh: false, hud: "An upgrade is already running" });
-    expect(launch).not.toHaveBeenCalled();
-    const stored = await readUpgradeRun();
-    expect(stored?.id).toBe("live");
-    expect(await LocalStorage.getItem(UPGRADE_RUN_KEY)).toContain('"id":"live"');
+    expect(result).toEqual({ launched: true, refresh: false });
+    expect(launch).toHaveBeenCalledTimes(1);
+    const started = launch.mock.calls[0]?.[0];
+    expect(started).toEqual(expect.any(String));
+    expect(started).not.toBe("live");
+    const ids = (await readUpgradeRuns()).map((run) => run.id).sort();
+    expect(ids).toEqual(["live", started].sort());
   });
 
   it("passes only summary.upgraded to forgetUpgraded", async () => {

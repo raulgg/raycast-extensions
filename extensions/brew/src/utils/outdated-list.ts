@@ -110,6 +110,29 @@ export function outdatedFromRun(run: UpgradeRunRecord): OutdatedResults {
   return { formulae, casks };
 }
 
+/** Rows for every live run when the shared list has nothing to paint. The first run to name a package wins. */
+export function outdatedFromRuns(runs: readonly UpgradeRunRecord[]): OutdatedResults {
+  const formulae: OutdatedResults["formulae"] = [];
+  const casks: OutdatedResults["casks"] = [];
+  const seen = new Set<string>();
+  for (const run of runs) {
+    const rows = outdatedFromRun(run);
+    for (const formula of rows.formulae) {
+      const key = `formula:${formula.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      formulae.push(formula);
+    }
+    for (const cask of rows.casks) {
+      const key = `cask:${cask.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      casks.push(cask);
+    }
+  }
+  return { formulae, casks };
+}
+
 /**
  * Skip-update fetch used by Upgrade All and Show Vulnerabilities.
  *

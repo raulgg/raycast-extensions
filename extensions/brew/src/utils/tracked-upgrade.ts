@@ -1,10 +1,10 @@
 /**
  * An in-view batch: the same record the menu-bar worker writes, owned by this
- * process for as long as brew runs. A live record refuses the start. The
- * worker does not use this — it already claimed the record the click queued.
+ * process for as long as brew runs. Another live record does not refuse the
+ * start. The worker does not use this — it already claimed the record the
+ * click queued.
  */
 
-import { showHUD, showToast, Toast } from "@raycast/api";
 import {
   upgradeKey,
   type UpgradeEvent,
@@ -13,12 +13,10 @@ import {
   type UpgradeSummary,
 } from "./brew/upgrade";
 import { relaunchServicesMenu } from "./relaunch-menu";
-import { isBackgroundLaunch } from "./toast";
 import {
   claimRun,
   isCancelRequested,
   queueRun,
-  readLiveRun,
   readUpgradeRun,
   writeUpgradeRun,
   type UpgradeRunPackage,
@@ -33,11 +31,6 @@ export async function runTrackedOutdatedUpgrade(options: {
   controller: AbortController;
   onEvent?: UpgradeEventCallback;
 }): Promise<UpgradeSummary | undefined> {
-  if (await readLiveRun()) {
-    await alreadyRunning();
-    return undefined;
-  }
-
   const selection = options.selection ?? [];
   const packages: UpgradeRunPackage[] = selection.map((pkg) => ({ ...pkg, status: "upgrading" }));
   const queued = await queueRun({ scope: "all", selection, packages });
@@ -49,8 +42,8 @@ export async function runTrackedOutdatedUpgrade(options: {
   let chain: Promise<void> = Promise.resolve();
   const update = (mutate: (run: UpgradeRunRecord) => UpgradeRunRecord) => {
     chain = chain.then(async () => {
-      const current = await readUpgradeRun();
-      if (!current || current.id !== claimed.id || current.owner !== owner || current.phase !== "running") return;
+      const current = await readUpgradeRun(claimed.id);
+      if (!current || current.owner !== owner || current.phase !== "running") return;
       await writeUpgradeRun(mutate(current));
     });
     return chain;
@@ -88,19 +81,11 @@ export async function runTrackedOutdatedUpgrade(options: {
   } finally {
     clearInterval(timer);
     chain = chain.then(async () => {
-      const current = await readUpgradeRun();
-      if (!current || current.id !== claimed.id || current.owner !== owner) return;
+      const current = await readUpgradeRun(claimed.id);
+      if (!current || current.owner !== owner) return;
       await writeUpgradeRun({ ...current, phase, heartbeatAt: Date.now() });
       await relaunchServicesMenu();
     });
     await chain;
   }
-}
-
-async function alreadyRunning(): Promise<void> {
-  if (isBackgroundLaunch()) {
-    await showHUD("An upgrade is already running");
-    return;
-  }
-  await showToast({ style: Toast.Style.Failure, title: "An upgrade is already running" });
 }

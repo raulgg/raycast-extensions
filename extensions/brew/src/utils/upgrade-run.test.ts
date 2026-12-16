@@ -9,9 +9,14 @@ import {
   LIVE_HEARTBEAT_MS,
   UPGRADE_RUN_KEY,
   claimRun,
+  isCancelRequested,
   queueRun,
   readLiveRun,
+  readLiveRuns,
   readUpgradeRun,
+  requestCancel,
+  runRecordKey,
+  runUpgradingPackage,
   writeUpgradeRun,
   type UpgradeRunRecord,
 } from "./upgrade-run";
@@ -86,7 +91,7 @@ describe("claimRun", () => {
 
     const original = LocalStorage.setItem.bind(LocalStorage);
     vi.spyOn(LocalStorage, "setItem").mockImplementation(async (key, value) => {
-      if (key === UPGRADE_RUN_KEY && typeof value === "string") {
+      if (key === runRecordKey("run-1") && typeof value === "string") {
         const parsed = JSON.parse(value) as UpgradeRunRecord;
         parsed.owner = "other-worker";
         await original(key, JSON.stringify(parsed));
@@ -111,5 +116,42 @@ describe("claimRun", () => {
     const claimed = await claimRun("run-1", "worker-a", NOW + 10);
 
     expect(claimed).toMatchObject({ id: "run-1", phase: "running", owner: "worker-a", heartbeatAt: NOW + 10 });
+  });
+});
+
+describe("stacked runs", () => {
+  it("keeps a second run when the first is rewritten, and cancel stays on one id", async () => {
+    await queueRun({
+      id: "a",
+      scope: "one",
+      selection: [{ name: "wget", isCask: false }],
+      packages: [{ name: "wget", isCask: false, status: "upgrading" }],
+      now: NOW,
+    });
+    await queueRun({
+      id: "b",
+      scope: "one",
+      selection: [{ name: "docker", isCask: true }],
+      packages: [{ name: "docker", isCask: true, status: "upgrading" }],
+      now: NOW + 1,
+    });
+
+    const first = await readUpgradeRun("a");
+    if (!first) throw new Error("missing run");
+    await writeUpgradeRun({ ...first, phase: "running", owner: "worker-a", heartbeatAt: NOW + 5 });
+
+    expect((await readLiveRuns(NOW + 5)).map((run) => run.id)).toEqual(["a", "b"]);
+    await requestCancel("b");
+    expect(await isCancelRequested("b")).toBe(true);
+    expect(await isCancelRequested("a")).toBe(false);
+    const live = await readLiveRuns(NOW + 5);
+    expect(runUpgradingPackage(live, "wget", false)?.id).toBe("a");
+    expect(runUpgradingPackage(live, "docker", true)?.id).toBe("b");
+  });
+
+  it("still reads a run stored on the old single key", async () => {
+    await LocalStorage.setItem(UPGRADE_RUN_KEY, JSON.stringify(run()));
+
+    expect(await readLiveRun(NOW)).toMatchObject({ id: "run-1", phase: "queued" });
   });
 });

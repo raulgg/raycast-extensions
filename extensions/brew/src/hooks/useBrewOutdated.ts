@@ -29,12 +29,12 @@ import {
   type OutdatedListRecord,
 } from "../utils/outdated-list";
 import { readRemoved, subscribeRemoved, subtractRemoved } from "../utils/outdated-removed";
-import { clearFinishedRun, readLiveRun, readUpgradeRun, type UpgradeRunRecord } from "../utils/upgrade-run";
+import { clearFinishedRun, readLiveRuns, readUpgradeRuns, type UpgradeRunRecord } from "../utils/upgrade-run";
 import { wait } from "../utils/async";
 
 interface Snapshot {
   ready: boolean;
-  liveRun?: UpgradeRunRecord;
+  liveRuns: UpgradeRunRecord[];
   list?: OutdatedListRecord;
   removed?: Map<string, number>;
   signature: string;
@@ -48,7 +48,7 @@ export function useBrewOutdated(options?: { backgroundRefresh?: boolean }) {
   const refreshPromiseRef = useRef<Promise<void> | null>(null);
   const epoch = useRef(0);
   const refreshGen = useRef(0);
-  const [snapshot, setSnapshot] = useState<Snapshot>({ ready: false, signature: "" });
+  const [snapshot, setSnapshot] = useState<Snapshot>({ ready: false, liveRuns: [], signature: "" });
   // "pending" until the first read. "on" fetches. "off" after a live run, so
   // the run ending does not start another `brew outdated`.
   const [fetchMode, setFetchMode] = useState<"pending" | "on" | "off">("pending");
@@ -59,18 +59,18 @@ export function useBrewOutdated(options?: { backgroundRefresh?: boolean }) {
       ...current,
       ready: true,
       list,
-      signature: signatureFor(current.liveRun, current.removed, list),
+      signature: signatureFor(current.liveRuns, current.removed, list),
     }));
   }, []);
 
   useEffect(() => {
     if (!snapshot.ready) return;
     setFetchMode((mode) => {
-      if (snapshot.liveRun) return "off";
+      if (snapshot.liveRuns.length > 0) return "off";
       if (mode === "pending") return "on";
       return mode;
     });
-  }, [snapshot.ready, snapshot.liveRun]);
+  }, [snapshot.ready, snapshot.liveRuns]);
 
   // One poll for the run record, the shared list, and the removal keys.
   // setState only when the text changed, so a quiet second does not re-render.
@@ -78,21 +78,21 @@ export function useBrewOutdated(options?: { backgroundRefresh?: boolean }) {
     let cancelled = false;
     const tick = async () => {
       const seen = epoch.current;
-      const [run, live, removedNow, list] = await Promise.all([
-        readUpgradeRun(),
-        readLiveRun(),
+      const [runs, liveRuns, removedNow, list] = await Promise.all([
+        readUpgradeRuns(),
+        readLiveRuns(),
         readRemoved(),
         readOutdatedList(),
       ]);
       if (cancelled) return;
-      if (run && run.phase !== "queued" && run.phase !== "running") await clearFinishedRun();
+      if (runs.some((run) => run.phase !== "queued" && run.phase !== "running")) await clearFinishedRun();
       if (cancelled) return;
       const listChangedElsewhere = epoch.current !== seen;
       setSnapshot((current) => {
         const nextList = listChangedElsewhere ? current.list : list;
-        const signature = signatureFor(live, removedNow, nextList);
+        const signature = signatureFor(liveRuns, removedNow, nextList);
         if (current.ready && current.signature === signature) return current;
-        return { ready: true, liveRun: live, list: nextList, removed: removedNow, signature };
+        return { ready: true, liveRuns, list: nextList, removed: removedNow, signature };
       });
     };
     void tick();
@@ -111,7 +111,7 @@ export function useBrewOutdated(options?: { backgroundRefresh?: boolean }) {
           return {
             ...current,
             removed: removedNow,
-            signature: signatureFor(current.liveRun, removedNow, current.list),
+            signature: signatureFor(current.liveRuns, removedNow, current.list),
           };
         });
       });
@@ -183,8 +183,8 @@ export function useBrewOutdated(options?: { backgroundRefresh?: boolean }) {
 
   // A run that starts while `brew update` is in flight has to take the lock.
   useEffect(() => {
-    if (snapshot.liveRun) void cancelRefresh();
-  }, [snapshot.liveRun, cancelRefresh]);
+    if (snapshot.liveRuns.length > 0) void cancelRefresh();
+  }, [snapshot.liveRuns, cancelRefresh]);
 
   const revalidate = useCallback(() => {
     refreshAbortRef.current?.abort();
@@ -212,7 +212,7 @@ export function useBrewOutdated(options?: { backgroundRefresh?: boolean }) {
     error,
     revalidate,
     cancelRefresh,
-    liveRun: snapshot.liveRun,
+    liveRuns: snapshot.liveRuns,
   };
 }
 
@@ -252,11 +252,12 @@ async function waitForSharedFetch(greedy: boolean, signal: AbortSignal): Promise
 }
 
 function signatureFor(
-  live: UpgradeRunRecord | undefined,
+  liveRuns: readonly UpgradeRunRecord[],
   removed: Map<string, number> | undefined,
   list: OutdatedListRecord | undefined,
 ): string {
-  return `${live ? JSON.stringify(live) : ""}\n${removed ? removedSignature(removed) : ""}\n${list ? JSON.stringify(list) : ""}`;
+  const live = [...liveRuns].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return `${JSON.stringify(live)}\n${removed ? removedSignature(removed) : ""}\n${list ? JSON.stringify(list) : ""}`;
 }
 
 function removedSignature(removed: Map<string, number>): string {

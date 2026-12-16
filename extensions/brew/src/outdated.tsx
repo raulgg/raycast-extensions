@@ -56,8 +56,8 @@ import { InstallableFilterDropdown, InstallableFilterType } from "./components/f
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { OutdatedActionSections, OutdatedUpgradeAction, UpgradingActionPanel } from "./components/actionPanels";
 import { pin, unpin } from "./components/actions";
-import { readLiveRun, requestCancel } from "./utils/upgrade-run";
-import { outdatedFromRun } from "./utils/outdated-list";
+import { readLiveRuns, requestCancel, runUpgradingPackage } from "./utils/upgrade-run";
+import { outdatedFromRuns } from "./utils/outdated-list";
 import { menuBarUpgradeCount, withCurrentPins } from "./utils/menu-bar-upgrades";
 import { runTrackedOutdatedUpgrade } from "./utils/tracked-upgrade";
 import { OutdatedList, statusIcon } from "./components/outdatedList";
@@ -82,9 +82,8 @@ const PINNED_ICON = EXCLUDED_ICON;
 function ShowUpgradesContent() {
   const [filter, setFilter] = useState(InstallableFilterType.all);
   const [searchText, setSearchText] = useState("");
-  const { isLoading, isRefreshing, data, error, revalidate, cancelRefresh, liveRun } = useBrewOutdated();
+  const { isLoading, isRefreshing, data, error, revalidate, cancelRefresh, liveRuns } = useBrewOutdated();
   const upgrade = useBrewUpgrade();
-  const busy = Boolean(liveRun) || upgrade.isUpgrading;
 
   // The user's last full selection map; the review selection shown is this
   // merged with the freshest package list (new packages get the default,
@@ -99,16 +98,17 @@ function ShowUpgradesContent() {
   // drop packages the run did not upgrade and add ones its `brew update`
   // discovered. The run's own snapshot is only the fallback when the cache
   // is empty.
-  const reviewSource = data ?? (liveRun ? withCurrentPins(outdatedFromRun(liveRun)) : upgrade.outdated);
+  const reviewSource = data ?? (liveRuns.length > 0 ? withCurrentPins(outdatedFromRuns(liveRuns)) : upgrade.outdated);
   const listSource = applyPinOverridesToResults(reviewSource, pinOverrides);
 
   useEffect(() => {
-    if (!liveRun) return;
-    for (const pkg of liveRun.packages) {
-      if (!pkg.status) continue;
-      upgrade.setPackageState({ name: pkg.name, isCask: pkg.isCask }, { status: pkg.status });
+    for (const run of liveRuns) {
+      for (const pkg of run.packages) {
+        if (!pkg.status) continue;
+        upgrade.setPackageState({ name: pkg.name, isCask: pkg.isCask }, { status: pkg.status });
+      }
     }
-  }, [liveRun, upgrade]);
+  }, [liveRuns, upgrade]);
 
   const reviewPackages = useMemo<SelectablePackage[]>(() => {
     const fetched: SelectablePackage[] = [
@@ -187,7 +187,10 @@ function ShowUpgradesContent() {
   }, [upgrade]);
 
   const startUpgrade = useCallback(async () => {
-    if (busy) return;
+    // This window's own batch has one controller. A package that is not in
+    // it can still be upgraded from its row, and a run started elsewhere
+    // does not close that row's actions.
+    if (upgrade.isUpgrading) return;
     // A package the last run already upgraded stays visible with its status,
     // but launching another run for it would only no-op after a pointless
     // brew update — the engine's own reconciliation would drop it anyway.
@@ -219,7 +222,7 @@ function ShowUpgradesContent() {
     } finally {
       startingRef.current = false;
     }
-  }, [busy, upgrade, cancelRefresh, runPackages]);
+  }, [upgrade, cancelRefresh, runPackages]);
 
   const toggle = useCallback((key: string) => setSelection(toggleSelection(reviewSelection, key)), [reviewSelection]);
 
@@ -251,19 +254,23 @@ function ShowUpgradesContent() {
   const icon = useCallback(
     (item: OutdatedCask | OutdatedFormula, isCask: boolean) => {
       const state = upgrade.states.get(upgradeKey({ name: item.name, isCask }));
+      const active = runUpgradingPackage(liveRuns, item.name, isCask);
+      // Same half-circle Show Upgrades already uses for a row that is upgrading.
+      if (active || state?.status === "upgrading") return statusIcon({ status: "upgrading" });
       if (state) return statusIcon(state);
       const key = selectionKey(isCask ? "cask" : "formula", item.name);
       const pinned = pinOverrides.get(key) ?? item.pinned;
       if (pinned) return { value: PINNED_ICON, tooltip: "Pinned — unpin to include" };
+      if (upgrade.isUpgrading && runKeys.has(key)) return statusIcon({ status: "upgrading" });
       if (upgrade.isUpgrading ? !runKeys.has(key) : reviewSelection.get(key) !== true) {
         return {
           value: EXCLUDED_ICON,
-          tooltip: busy ? "Not in this upgrade" : "Excluded from upgrade",
+          tooltip: upgrade.isUpgrading ? "Not in this upgrade" : "Excluded from upgrade",
         };
       }
-      return busy ? statusIcon(undefined) : { value: INCLUDED_ICON, tooltip: "Included in upgrade" };
+      return upgrade.isUpgrading ? statusIcon(undefined) : { value: INCLUDED_ICON, tooltip: "Included in upgrade" };
     },
-    [upgrade.states, upgrade.isUpgrading, busy, pinOverrides, reviewSelection, runKeys],
+    [upgrade.states, upgrade.isUpgrading, liveRuns, pinOverrides, reviewSelection, runKeys],
   );
 
   // The list partitions rows into Pinned sections and draws the tack from each
@@ -274,23 +281,36 @@ function ShowUpgradesContent() {
   // casks: brew's upgrade table does not say.
   const actions = useCallback(
     (item: OutdatedCask | OutdatedFormula, isCask: boolean) => {
-      if (busy) {
+      const key = selectionKey(isCask ? "cask" : "formula", item.name);
+      const active = runUpgradingPackage(liveRuns, item.name, isCask);
+      const state = upgrade.states.get(upgradeKey({ name: item.name, isCask }));
+      const inThisBatch =
+        upgrade.isUpgrading &&
+        runKeys.has(key) &&
+        state?.status !== "upgraded" &&
+        state?.status !== "failed" &&
+        state?.status !== "skipped";
+      // Only the package that is actually upgrading loses its actions. The
+      // others keep Upgrade, so a second package can start.
+      if (active || state?.status === "upgrading" || inThisBatch) {
         return (
           <UpgradingActionPanel
             outdated={item}
-            pinned={(pinOverrides.get(selectionKey(isCask ? "cask" : "formula", item.name)) ?? item.pinned) === true}
+            pinned={(pinOverrides.get(key) ?? item.pinned) === true}
             onCancel={() => {
-              // The cancel key is what the owner watches. This does not abort a
-              // toast in this process; that toast belongs to whichever command
-              // is running brew.
-              void readLiveRun().then((run) => {
-                if (run) void requestCancel(run.id);
+              // Abort reaches a batch this window started. The cancel key is
+              // what that run's owner watches, including one the poll has
+              // not painted yet.
+              if (inThisBatch) upgrade.cancel();
+              if (active) return requestCancel(active.id);
+              return readLiveRuns().then((runs) => {
+                const run = runUpgradingPackage(runs, item.name, isCask);
+                return run ? requestCancel(run.id) : undefined;
               });
             }}
           />
         );
       }
-      const key = selectionKey(isCask ? "cask" : "formula", item.name);
       return (
         <ReviewActionPanel
           outdated={item}
@@ -314,7 +334,8 @@ function ShowUpgradesContent() {
       );
     },
     [
-      busy,
+      liveRuns,
+      runKeys,
       upgrade,
       listSource,
       pinOverrides,
@@ -334,9 +355,9 @@ function ShowUpgradesContent() {
   return (
     <OutdatedList
       outdated={listSource}
-      isLoading={isLoading || isRefreshing || busy}
+      isLoading={isLoading || isRefreshing || upgrade.isUpgrading}
       filterType={filter}
-      searchBarPlaceholder={busy ? "Upgrading…" : undefined}
+      searchBarPlaceholder={upgrade.isUpgrading ? "Upgrading…" : undefined}
       searchBarAccessory={<InstallableFilterDropdown onSelect={setFilter} />}
       searchText={searchText}
       onSearchTextChange={setSearchText}

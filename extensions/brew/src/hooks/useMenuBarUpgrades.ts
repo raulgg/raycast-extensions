@@ -14,14 +14,14 @@ import { withCurrentPins } from "../utils/menu-bar-upgrades";
 import {
   failureToError,
   outdatedFetchInFlight,
-  outdatedFromRun,
+  outdatedFromRuns,
   outdatedListForGreedy,
   readOutdatedList,
   refreshOutdatedList,
   type OutdatedListRecord,
 } from "../utils/outdated-list";
 import { readRemoved, subscribeRemoved, subtractRemoved } from "../utils/outdated-removed";
-import { clearFinishedRun, readLiveRun, readUpgradeRun, type UpgradeRunRecord } from "../utils/upgrade-run";
+import { clearFinishedRun, readLiveRuns, type UpgradeRunRecord } from "../utils/upgrade-run";
 import { wait } from "../utils/async";
 import type { OutdatedResults } from "../utils/types";
 
@@ -31,33 +31,30 @@ interface MenuBarUpgradesState {
   error?: Error;
   /** Fetch start of `data`, so a later removal can be compared without refetching. */
   startedAt?: number;
-  liveRun?: UpgradeRunRecord;
+  liveRuns: UpgradeRunRecord[];
 }
 
 export function useMenuBarUpgrades(enabled: boolean, greedy: boolean) {
   const [state, setState] = useState<MenuBarUpgradesState>(() =>
-    enabled ? { isLoading: true } : { isLoading: false },
+    enabled ? { isLoading: true, liveRuns: [] } : { isLoading: false, liveRuns: [] },
   );
 
   useEffect(() => {
     if (!enabled) {
-      setState({ isLoading: false });
+      setState({ isLoading: false, liveRuns: [] });
       return;
     }
     let cancelled = false;
     void (async () => {
-      const live = await readLiveRun();
+      const liveRuns = await readLiveRuns();
       if (cancelled) return;
-      if (!live) {
-        const stored = await readUpgradeRun();
-        if (stored && stored.phase !== "queued" && stored.phase !== "running") await clearFinishedRun();
-      }
+      await clearFinishedRun();
       if (cancelled) return;
 
       let record = await readOutdatedList();
       if (cancelled) return;
       // A live run holds the lock. Paint what is already published.
-      if (!live && !paintable(record, greedy)) {
+      if (liveRuns.length === 0 && !paintable(record, greedy)) {
         if (record && outdatedFetchInFlight(record)) {
           record = await waitForSharedFetch(greedy, () => cancelled);
         }
@@ -72,7 +69,7 @@ export function useMenuBarUpgrades(enabled: boolean, greedy: boolean) {
       if (cancelled) return;
       const removed = await readRemoved();
       if (cancelled) return;
-      setState(toState(record, greedy, removed, live));
+      setState(toState(record, greedy, removed, liveRuns));
     })();
     return () => {
       cancelled = true;
@@ -100,8 +97,8 @@ export function useMenuBarUpgrades(enabled: boolean, greedy: boolean) {
         settled = (await waitForSharedFetch(greedy, () => false)) ?? settled;
       }
       const removed = await readRemoved();
-      const live = await readLiveRun();
-      setState(toState(settled, greedy, removed, live));
+      const liveRuns = await readLiveRuns();
+      setState(toState(settled, greedy, removed, liveRuns));
     });
   }, [greedy]);
 
@@ -137,7 +134,7 @@ function toState(
   record: OutdatedListRecord | undefined,
   greedy: boolean,
   removed: Map<string, number>,
-  live: UpgradeRunRecord | undefined,
+  liveRuns: UpgradeRunRecord[],
 ): MenuBarUpgradesState {
   const match = outdatedListForGreedy(record, greedy);
   const error = match?.failure ? failureToError(match.failure) : undefined;
@@ -148,17 +145,18 @@ function toState(
       data: subtractRemoved(pinned, removed, match.startedAt),
       error,
       startedAt: match.startedAt,
-      liveRun: live,
+      liveRuns,
     };
   }
-  if (live) {
-    const pinned = withCurrentPins(outdatedFromRun(live));
+  if (liveRuns.length > 0) {
+    const startedAt = Math.min(...liveRuns.map((run) => run.queuedAt));
+    const pinned = withCurrentPins(outdatedFromRuns(liveRuns));
     return {
       isLoading: false,
-      data: subtractRemoved(pinned, removed, live.queuedAt),
-      startedAt: live.queuedAt,
-      liveRun: live,
+      data: subtractRemoved(pinned, removed, startedAt),
+      startedAt,
+      liveRuns,
     };
   }
-  return { isLoading: false, error, liveRun: live };
+  return { isLoading: false, error, liveRuns };
 }

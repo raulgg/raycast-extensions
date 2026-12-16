@@ -9,7 +9,7 @@
  * and this process must not rebuild them.
  */
 
-import { showHUD } from "@raycast/api";
+import { LaunchProps, showHUD } from "@raycast/api";
 import { relaunchServicesMenu } from "./utils/relaunch-menu";
 import { getErrorMessage, isBrewLockError } from "./utils/errors";
 import { wait } from "./utils/async";
@@ -19,6 +19,7 @@ import {
   claimRun,
   isCancelRequested,
   readUpgradeRun,
+  readUpgradeRuns,
   writeUpgradeRun,
   type UpgradeRunPackage,
   type UpgradeRunRecord,
@@ -29,23 +30,34 @@ import { execUpgrade, upgradeTarget } from "./utils/upgrade-one";
 const HEARTBEAT_MS = 1000;
 const LOCK_RETRY_MS = 400;
 
-export default async function Command(): Promise<void> {
-  const queued = await readUpgradeRun();
-  if (!queued || queued.phase !== "queued") {
+export default async function Command(props: LaunchProps<{ launchContext?: { runId?: string } }>): Promise<void> {
+  const owner = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const preferred = props.launchContext?.runId;
+  const queued = (await readUpgradeRuns())
+    .filter((run) => run.phase === "queued")
+    .sort((a, b) => a.queuedAt - b.queuedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  // A click names its run. That worker must not claim a different one. Opening
+  // the command with nothing named still takes the oldest queued run.
+  const ordered = preferred ? queued.filter((run) => run.id === preferred) : queued;
+  if (ordered.length === 0) {
     await showHUD("No upgrade is queued");
     return;
   }
 
-  const owner = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  const claimed = await claimRun(queued.id, owner);
-  if (!claimed) return;
+  let found: UpgradeRunRecord | undefined;
+  for (const run of ordered) {
+    found = await claimRun(run.id, owner);
+    if (found) break;
+  }
+  if (!found) return;
+  const claimed = found;
 
   const controller = new AbortController();
   let chain: Promise<void> = Promise.resolve();
   const update = (mutate: (run: UpgradeRunRecord) => UpgradeRunRecord) => {
     chain = chain.then(async () => {
-      const current = await readUpgradeRun();
-      if (!current || current.id !== claimed.id || current.owner !== owner) return;
+      const current = await readUpgradeRun(claimed.id);
+      if (!current || current.owner !== owner) return;
       if (current.phase !== "running") return;
       await writeUpgradeRun(mutate(current));
     });

@@ -13,7 +13,9 @@
  * stays Upgrades. All Upgrades · N, Formulae · N, and Casks · M are
  * submenus, and Pinned · M follows them. A kind with nothing unpinned is
  * omitted. Inside a kind, each package opens onto Upgrade, Preview Upgrade,
- * and Pin. Opening a pinned package shows Unpin <name>, its only action.
+ * and Pin. A package that is upgrading uses the same half-circle as Show
+ * Upgrades and opens onto Cancel Upgrade and Copy Upgrade Command. Opening
+ * a pinned package shows Unpin <name>, its only action.
  * At zero the section is Upgrades and Up to date is the only row besides
  * Pinned. Refresh stays alone in the footer when upgrades are pending.
  * Turning the upgrade count off drops the Upgrades section.
@@ -21,7 +23,16 @@
  * Always render the extra. Returning null removes the services icon.
  */
 
-import { Color, getPreferenceValues, Icon, LaunchType, MenuBarExtra, launchCommand, showHUD } from "@raycast/api";
+import {
+  Clipboard,
+  Color,
+  getPreferenceValues,
+  Icon,
+  LaunchType,
+  MenuBarExtra,
+  launchCommand,
+  showHUD,
+} from "@raycast/api";
 import {
   ALL_SERVICES,
   applyServiceAction,
@@ -45,7 +56,8 @@ import { useBrewServices } from "./hooks/useBrewServices";
 import { useMenuBarUpgrades } from "./hooks/useMenuBarUpgrades";
 import { prepareUpgrade } from "./components/actions";
 import { queueMenuUpgrade } from "./utils/menu-upgrade";
-import { readLiveRun, requestCancel, type UpgradeRunPackage, type UpgradeRunRecord } from "./utils/upgrade-run";
+import { requestCancel, runUpgradingPackage, type UpgradeRunPackage, type UpgradeRunRecord } from "./utils/upgrade-run";
+import { brewUpgradeCommand } from "./utils/brew/helpers";
 import { serviceStatusIcon, type ServicesMutate } from "./components/serviceActions";
 import {
   ERROR_ICON,
@@ -104,7 +116,7 @@ export default function Command() {
   return (
     <MenuBarExtra
       icon={MENU_ICON}
-      title={menuBarTitle(running.length, upgradeCount, upgrades.liveRun)}
+      title={menuBarTitle(running.length, upgradeCount, upgrades.liveRuns[0])}
       tooltip={menuBarTooltip(running.length, upgradeCount)}
       isLoading={isLoading || upgrades.isLoading}
     >
@@ -156,7 +168,7 @@ export default function Command() {
           isLoading={upgrades.isLoading}
           onReload={() => upgrades.refresh()}
           onPinsChanged={upgrades.rereadPins}
-          liveRun={upgrades.liveRun}
+          liveRuns={upgrades.liveRuns}
         />
       )}
 
@@ -178,7 +190,7 @@ export default function Command() {
             // from each other.
             // A live upgrade holds the brew lock. Refresh services, and leave
             // the upgrade list until that run finishes.
-            if (showUpgradeCount && !upgrades.liveRun) {
+            if (showUpgradeCount && upgrades.liveRuns.length === 0) {
               await upgrades.refresh();
             }
             await revalidate();
@@ -195,7 +207,7 @@ function UpgradesSection(props: {
   isLoading: boolean;
   onReload: () => Promise<void>;
   onPinsChanged: () => void;
-  liveRun?: UpgradeRunRecord;
+  liveRuns: UpgradeRunRecord[];
 }) {
   const count = props.results ? menuBarUpgradeCount(props.results) : 0;
   const sharedNames = new Set(
@@ -213,27 +225,13 @@ function UpgradesSection(props: {
       <MenuBarExtra.Section title={menuBarUpgradesSectionTitle()}>
         {props.error && <UpgradeFailureItem error={props.error} onRefresh={props.onReload} />}
         <MenuBarExtra.Submenu title={menuBarAllUpgradesTitle(count)}>
-          {props.liveRun ? (
-            <>
-              <MenuBarExtra.Item title="Upgrade in progress" icon={IN_PROGRESS_ICON} />
-              <MenuBarExtra.Item
-                title="Cancel Upgrade"
-                icon={Icon.XMarkCircle}
-                onAction={() => {
-                  const id = props.liveRun?.id;
-                  if (id) void requestCancel(id);
-                }}
-              />
-            </>
-          ) : (
-            <MenuBarExtra.Item
-              title="Upgrade All"
-              icon={Icon.ArrowUpCircle}
-              onAction={() => {
-                if (props.results) void upgradeEverything(props.results, props.onReload);
-              }}
-            />
-          )}
+          <MenuBarExtra.Item
+            title="Upgrade All"
+            icon={Icon.ArrowUpCircle}
+            onAction={() => {
+              if (props.results) return upgradeEverything(props.results, props.onReload);
+            }}
+          />
           <MenuBarExtra.Item
             title="Preview Upgrades"
             icon={Icon.Eye}
@@ -260,7 +258,7 @@ function UpgradesSection(props: {
             kind="formula"
             onReload={props.onReload}
             onPinned={props.onPinsChanged}
-            liveRun={props.liveRun}
+            liveRuns={props.liveRuns}
           />
         )}
         {casks.length > 0 && (
@@ -270,7 +268,7 @@ function UpgradesSection(props: {
             kind="cask"
             onReload={props.onReload}
             onPinned={props.onPinsChanged}
-            liveRun={props.liveRun}
+            liveRuns={props.liveRuns}
           />
         )}
         {pinned}
@@ -304,10 +302,10 @@ function KindSubmenu(props: {
   kind: "formula" | "cask";
   onReload: () => Promise<void>;
   onPinned: () => void;
-  liveRun?: UpgradeRunRecord;
+  liveRuns: UpgradeRunRecord[];
 }) {
   const isCask = props.kind === "cask";
-  const upgrading = props.items.some((item) => packageStatus(props.liveRun, item.name, isCask) === "upgrading");
+  const upgrading = props.items.some((item) => runUpgradingPackage(props.liveRuns, item.name, isCask) !== undefined);
   return (
     <MenuBarExtra.Submenu title={props.title} icon={upgrading ? IN_PROGRESS_ICON : UPDATE_AVAILABLE_ICON}>
       {props.items.map((item) => (
@@ -318,7 +316,7 @@ function KindSubmenu(props: {
           title={item.name}
           onReload={props.onReload}
           onPinned={props.onPinned}
-          upgrading={packageStatus(props.liveRun, item.name, isCask) === "upgrading"}
+          runId={runUpgradingPackage(props.liveRuns, item.name, isCask)?.id}
         />
       ))}
     </MenuBarExtra.Submenu>
@@ -396,27 +394,26 @@ async function unpinPackage(item: OutdatedFormula | OutdatedCask, kind: PinKind,
   }
 }
 
-function packageStatus(
-  run: UpgradeRunRecord | undefined,
-  name: string,
-  isCask: boolean,
-): UpgradeRunPackage["status"] | undefined {
-  return run?.packages.find((pkg) => pkg.name === name && pkg.isCask === isCask)?.status;
-}
-
 function PackageUpgradeSubmenu(props: {
   item: OutdatedFormula | OutdatedCask;
   kind: "formula" | "cask";
   title: string;
   onReload: () => Promise<void>;
   onPinned: () => void;
-  upgrading?: boolean;
+  /** Set while this package is in a live run. Cancel targets that run. */
+  runId?: string;
 }) {
   const version = versionLabel(props.item);
-  if (props.upgrading) {
+  if (props.runId) {
+    const runId = props.runId;
     return (
       <MenuBarExtra.Submenu title={props.title} icon={IN_PROGRESS_ICON}>
-        <MenuBarExtra.Item title="Upgrading" />
+        <MenuBarExtra.Item title="Cancel Upgrade" icon={Icon.XMarkCircle} onAction={() => requestCancel(runId)} />
+        <MenuBarExtra.Item
+          title="Copy Upgrade Command"
+          icon={Icon.Clipboard}
+          onAction={() => Clipboard.copy(brewUpgradeCommand(props.item))}
+        />
       </MenuBarExtra.Submenu>
     );
   }
@@ -468,8 +465,12 @@ function toRunPackage(
   };
 }
 
-async function launchQueuedUpgrade(): Promise<void> {
-  await launchCommand({ name: "run-upgrade", type: LaunchType.Background });
+async function launchQueuedUpgrade(runId: string): Promise<void> {
+  await launchCommand({
+    name: "run-upgrade",
+    type: LaunchType.Background,
+    context: { runId },
+  });
 }
 
 async function upgradePackage(
@@ -478,13 +479,11 @@ async function upgradePackage(
   onReload: () => Promise<void>,
 ) {
   const isCask = kind === "cask";
-  const live = await readLiveRun();
-  // A live run wins before the pin and trust questions. Those belong to the
-  // click; the worker cannot ask them.
-  const prepared = live ? undefined : await prepareUpgrade(item, { allowUnpin: false });
+  // Pin and trust belong to the click. The worker cannot ask them. Another
+  // run in progress does not skip the questions or the queue.
+  const prepared = await prepareUpgrade(item, { allowUnpin: false });
   const decision = await queueMenuUpgrade(
     {
-      live,
       scope: "one",
       prepare: prepared,
       selection: [{ name: item.name, isCask }],
@@ -503,7 +502,6 @@ async function upgradeEverything(results: OutdatedResults, onReload: () => Promi
   ];
   const decision = await queueMenuUpgrade(
     {
-      live: await readLiveRun(),
       scope: "all",
       selection: packages.filter((pkg) => !pkg.pinned).map(({ name, isCask }) => ({ name, isCask })),
       packages: packages.map((pkg) => (pkg.pinned ? pkg : { ...pkg, status: "upgrading" as const })),

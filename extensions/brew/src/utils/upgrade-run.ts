@@ -1,13 +1,19 @@
 /**
- * One upgrade shared by the menu bar, Show Upgrades, and the Upgrade All command.
+ * Upgrade runs shared by the menu bar, Show Upgrades, and Upgrade All.
  *
- * The record lives in LocalStorage, not Cache. Cache loads its journal once
- * per process, so a view that already constructed it cannot see a worker's
- * later writes — and a `get` from that process can write the stale journal
- * back. `getItem` reads the database on every call.
+ * Each run is its own LocalStorage key. A second upgrade must not overwrite
+ * the first, and a heartbeat of one must not drop the other. Cache is not
+ * used: it loads its journal once per process, so a view that already
+ * constructed it cannot see a worker's later writes, and a `get` from that
+ * process can write the stale journal back. `getItem` reads the database
+ * on every call.
  *
- * Cancel is a second key. A heartbeat rewrite of the record must not be able
- * to drop a cancel the view stored a moment earlier.
+ * A live run is not a lock. Another upgrade may start beside it. Cancel is
+ * a second key per id, so a heartbeat rewrite cannot drop a cancel the view
+ * stored a moment earlier.
+ *
+ * `UPGRADE_RUN_KEY` is the previous single-record key. It is still read, and
+ * the next write of that id moves it to its own key.
  */
 
 import { LocalStorage } from "@raycast/api";
@@ -15,6 +21,7 @@ import type { UpgradePackage, UpgradePackageStatus } from "./brew/upgrade";
 import { uiLogger } from "./logger";
 
 export const UPGRADE_RUN_KEY = "brew-upgrade-run";
+const RUN_PREFIX = "brew-upgrade-run:";
 const CANCEL_PREFIX = "brew-upgrade-run-cancel:";
 
 /**
@@ -59,32 +66,105 @@ export function cancelKey(id: string): string {
   return `${CANCEL_PREFIX}${id}`;
 }
 
-/** Damaged JSON is no run: a record this process cannot trust must not block upgrades. */
-export async function readUpgradeRun(): Promise<UpgradeRunRecord | undefined> {
+export function runRecordKey(id: string): string {
+  return `${RUN_PREFIX}${id}`;
+}
+
+/**
+ * Every stored run. A per-id key wins over the legacy single record when
+ * both name the same id. Damaged JSON is skipped: a record this process
+ * cannot trust must not block upgrades.
+ */
+export async function readUpgradeRuns(): Promise<UpgradeRunRecord[]> {
   try {
-    const raw = await LocalStorage.getItem<string>(UPGRADE_RUN_KEY);
-    if (typeof raw !== "string" || raw.length === 0) return undefined;
-    return parseRun(raw);
+    const items = await LocalStorage.allItems();
+    const runs: UpgradeRunRecord[] = [];
+    const seen = new Set<string>();
+    for (const [key, value] of Object.entries(items)) {
+      if (!key.startsWith(RUN_PREFIX) || typeof value !== "string") continue;
+      const run = parseRun(value);
+      if (!run || seen.has(run.id)) continue;
+      seen.add(run.id);
+      runs.push(run);
+    }
+    const legacyRaw = items[UPGRADE_RUN_KEY];
+    if (typeof legacyRaw === "string") {
+      const legacy = parseRun(legacyRaw);
+      if (legacy && !seen.has(legacy.id)) runs.push(legacy);
+    }
+    return runs;
   } catch (err) {
-    uiLogger.warn("Could not read the upgrade run", err);
-    return undefined;
+    uiLogger.warn("Could not read the upgrade runs", err);
+    return [];
   }
+}
+
+/**
+ * One run. With an id, that run. Without one, the only stored run, so a
+ * caller that still expects a single record keeps working until a second
+ * upgrade exists.
+ */
+export async function readUpgradeRun(id?: string): Promise<UpgradeRunRecord | undefined> {
+  if (id) {
+    try {
+      const raw = await LocalStorage.getItem<string>(runRecordKey(id));
+      if (typeof raw === "string" && raw.length > 0) {
+        const run = parseRun(raw);
+        if (run) return run;
+      }
+    } catch (err) {
+      uiLogger.warn("Could not read the upgrade run", err);
+      return undefined;
+    }
+    const legacy = await readLegacyRun();
+    return legacy?.id === id ? legacy : undefined;
+  }
+  const runs = await readUpgradeRuns();
+  return runs.length === 1 ? runs[0] : undefined;
 }
 
 /**
  * `queued` or `running`, and only while the heartbeat is younger than
  * {@link LIVE_HEARTBEAT_MS}. A finished phase is never live, however fresh.
+ * Oldest first. This is not a lock: another upgrade may be queued beside these.
  */
+export async function readLiveRuns(now = Date.now()): Promise<UpgradeRunRecord[]> {
+  const runs = await readUpgradeRuns();
+  return runs
+    .filter((run) => isLive(run, now))
+    .sort((a, b) => a.queuedAt - b.queuedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** The oldest live run, or nothing. Presence means an upgrade is in progress, not that another must wait. */
 export async function readLiveRun(now = Date.now()): Promise<UpgradeRunRecord | undefined> {
-  const run = await readUpgradeRun();
-  if (!run) return undefined;
-  if (run.phase !== "queued" && run.phase !== "running") return undefined;
-  if (now - run.heartbeatAt >= LIVE_HEARTBEAT_MS) return undefined;
-  return run;
+  const live = await readLiveRuns(now);
+  return live[0];
+}
+
+/**
+ * The live run still working on this package, preferring the newest.
+ * A missing status counts: the click writes the row before brew reports one.
+ * A finished status does not, so that package can be started again.
+ */
+export function runUpgradingPackage(
+  runs: readonly UpgradeRunRecord[],
+  name: string,
+  isCask: boolean,
+): UpgradeRunRecord | undefined {
+  let match: UpgradeRunRecord | undefined;
+  for (const run of runs) {
+    if (run.phase !== "queued" && run.phase !== "running") continue;
+    const pkg = run.packages.find((row) => row.name === name && row.isCask === isCask);
+    if (!pkg || (pkg.status !== undefined && pkg.status !== "upgrading")) continue;
+    if (!match || run.queuedAt >= match.queuedAt) match = run;
+  }
+  return match;
 }
 
 export async function writeUpgradeRun(run: UpgradeRunRecord): Promise<void> {
-  await LocalStorage.setItem(UPGRADE_RUN_KEY, JSON.stringify(run));
+  await LocalStorage.setItem(runRecordKey(run.id), JSON.stringify(run));
+  const legacy = await readLegacyRun();
+  if (legacy?.id === run.id) await LocalStorage.removeItem(UPGRADE_RUN_KEY);
 }
 
 export async function queueRun(input: {
@@ -114,12 +194,12 @@ export async function queueRun(input: {
  * must not start brew.
  */
 export async function claimRun(id: string, owner: string, now = Date.now()): Promise<UpgradeRunRecord | undefined> {
-  const current = await readUpgradeRun();
-  if (!current || current.id !== id || current.phase !== "queued") return undefined;
+  const current = await readUpgradeRun(id);
+  if (!current || current.phase !== "queued") return undefined;
   const claimed: UpgradeRunRecord = { ...current, phase: "running", owner, heartbeatAt: now };
   await writeUpgradeRun(claimed);
-  const readBack = await readUpgradeRun();
-  if (!readBack || readBack.id !== id || readBack.owner !== owner || readBack.phase !== "running") {
+  const readBack = await readUpgradeRun(id);
+  if (!readBack || readBack.owner !== owner || readBack.phase !== "running") {
     return undefined;
   }
   return readBack;
@@ -134,24 +214,51 @@ export async function isCancelRequested(id: string): Promise<boolean> {
   return value === "1" || value === 1 || value === true;
 }
 
-/** Drop the record. A failed launch uses this while the record is still queued. */
+/** Drop one run. A failed launch uses this while that record is still queued. */
 export async function deleteUpgradeRun(id?: string): Promise<void> {
-  const current = await readUpgradeRun();
-  if (id && current && current.id !== id) return;
-  if (current) await LocalStorage.removeItem(cancelKey(current.id));
-  await LocalStorage.removeItem(UPGRADE_RUN_KEY);
+  const target = id ?? (await readUpgradeRun())?.id;
+  if (!target) {
+    await LocalStorage.removeItem(UPGRADE_RUN_KEY);
+    return;
+  }
+  await LocalStorage.removeItem(runRecordKey(target));
+  await LocalStorage.removeItem(cancelKey(target));
+  const legacy = await readLegacyRun();
+  if (legacy?.id === target) await LocalStorage.removeItem(UPGRADE_RUN_KEY);
 }
 
 /**
- * A view or the menu may clear a run only after it has finished. A live
- * record stays, so a slow paint cannot delete the worker's claim.
+ * Drop finished runs. A live record stays, so a slow paint cannot delete a
+ * worker's claim, and one finished run does not take the others with it.
  */
 export async function clearFinishedRun(): Promise<void> {
-  const current = await readUpgradeRun();
-  if (!current) return;
-  if (current.phase === "queued" || current.phase === "running") return;
-  await LocalStorage.removeItem(cancelKey(current.id));
-  await LocalStorage.removeItem(UPGRADE_RUN_KEY);
+  const runs = await readUpgradeRuns();
+  for (const run of runs) {
+    if (run.phase === "queued" || run.phase === "running") continue;
+    await LocalStorage.removeItem(runRecordKey(run.id));
+    await LocalStorage.removeItem(cancelKey(run.id));
+  }
+  const legacy = await readLegacyRun();
+  if (legacy && legacy.phase !== "queued" && legacy.phase !== "running") {
+    await LocalStorage.removeItem(cancelKey(legacy.id));
+    await LocalStorage.removeItem(UPGRADE_RUN_KEY);
+  }
+}
+
+function isLive(run: UpgradeRunRecord, now: number): boolean {
+  if (run.phase !== "queued" && run.phase !== "running") return false;
+  return now - run.heartbeatAt < LIVE_HEARTBEAT_MS;
+}
+
+async function readLegacyRun(): Promise<UpgradeRunRecord | undefined> {
+  try {
+    const raw = await LocalStorage.getItem<string>(UPGRADE_RUN_KEY);
+    if (typeof raw !== "string" || raw.length === 0) return undefined;
+    return parseRun(raw);
+  } catch (err) {
+    uiLogger.warn("Could not read the upgrade run", err);
+    return undefined;
+  }
 }
 
 function parseRun(raw: string): UpgradeRunRecord | undefined {
