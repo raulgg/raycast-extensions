@@ -9,7 +9,8 @@
  * and this process must not rebuild them.
  */
 
-import { launchCommand, LaunchType, showHUD } from "@raycast/api";
+import { showHUD } from "@raycast/api";
+import { relaunchServicesMenu } from "./utils/relaunch-menu";
 import { getErrorMessage, isBrewLockError } from "./utils/errors";
 import { wait } from "./utils/async";
 import { upgradeKey, type UpgradeEvent, type UpgradePackageStatus, type UpgradeSummary } from "./utils/brew/upgrade";
@@ -80,11 +81,7 @@ export default async function Command(): Promise<void> {
   });
   await chain;
 
-  try {
-    await launchCommand({ name: "services-menu", type: LaunchType.Background });
-  } catch {
-    // A disabled menu bar cannot be launched. The next open reads this record.
-  }
+  await relaunchServicesMenu();
 }
 
 async function runOne(claimed: UpgradeRunRecord, signal: AbortSignal): Promise<UpgradeRunRecord> {

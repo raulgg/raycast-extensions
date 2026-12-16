@@ -56,6 +56,7 @@ function VulnerabilitiesContent() {
   const { data, isLoading, error, revalidate } = useBrewVulns();
   // No `brew update` phase: this only decides whether a row gets an Upgrade
   // action, and it must not make the scan wait on a network round trip.
+  // A ready shared list is painted as-is and is not replaced by a skip-update fetch.
   const outdated = useBrewOutdated({ backgroundRefresh: false });
   const [showDetail, setShowDetail] = useCachedState("show-detail-security", true);
 

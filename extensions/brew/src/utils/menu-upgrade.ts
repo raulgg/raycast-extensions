@@ -8,6 +8,7 @@
  */
 
 import type { UpgradePackage, UpgradeSummary } from "./brew/upgrade";
+import { relaunchServicesMenu } from "./relaunch-menu";
 import {
   deleteUpgradeRun,
   queueRun,
@@ -66,5 +67,8 @@ export async function queueMenuUpgrade(
     await deleteUpgradeRun(queued.id);
     return { launched: false, refresh: false, hud: "Could not start the upgrade" };
   }
+  // The click's process unloads when this action returns, so the relaunch has
+  // to finish first or the closed title stays on the previous paint.
+  await relaunchServicesMenu();
   return { launched: true, refresh: false };
 }

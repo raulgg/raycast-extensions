@@ -56,7 +56,9 @@ import { InstallableFilterDropdown, InstallableFilterType } from "./components/f
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { OutdatedActionSections, OutdatedUpgradeAction, UpgradingActionPanel } from "./components/actionPanels";
 import { pin, unpin } from "./components/actions";
-import { readLiveRun, requestCancel, type UpgradeRunRecord } from "./utils/upgrade-run";
+import { readLiveRun, requestCancel } from "./utils/upgrade-run";
+import { outdatedFromRun } from "./utils/outdated-list";
+import { menuBarUpgradeCount, withCurrentPins } from "./utils/menu-bar-upgrades";
 import { runTrackedOutdatedUpgrade } from "./utils/tracked-upgrade";
 import { OutdatedList, statusIcon } from "./components/outdatedList";
 import { UpgradePreview } from "./components/installPreview";
@@ -97,7 +99,8 @@ function ShowUpgradesContent() {
   // drop packages the run did not upgrade and add ones its `brew update`
   // discovered. The run's own snapshot is only the fallback when the cache
   // is empty.
-  const reviewSource = data ?? (liveRun ? outdatedFromRun(liveRun) : upgrade.outdated);
+  const reviewSource = data ?? (liveRun ? withCurrentPins(outdatedFromRun(liveRun)) : upgrade.outdated);
+  const listSource = applyPinOverridesToResults(reviewSource, pinOverrides);
 
   useEffect(() => {
     if (!liveRun) return;
@@ -150,7 +153,7 @@ function ShowUpgradesContent() {
     () => new Set(reviewPackages.filter((p) => p.pinned === true).map((p) => selectionKey(p.kind, p.name))),
     [reviewPackages],
   );
-  const upgradableCount = reviewPackages.length - lockedKeys.size;
+  const upgradableCount = listSource ? menuBarUpgradeCount(listSource) : 0;
   // The run, Select All and Deselect All cover the rows the list shows: a
   // package the kind filter or the search hides stays as it is, so Upgrade All
   // never upgrades a package the user filtered away.
@@ -269,8 +272,6 @@ function ShowUpgradesContent() {
   // with the wrong accessory, until a refetch lands (or forever, if it fails).
   // It is also what tells the whole-machine preview which of its rows are
   // casks: brew's upgrade table does not say.
-  const listSource = applyPinOverridesToResults(reviewSource, pinOverrides);
-
   const actions = useCallback(
     (item: OutdatedCask | OutdatedFormula, isCask: boolean) => {
       if (busy) {
@@ -373,24 +374,8 @@ async function showInstalled() {
  *
  * Returns the input untouched when there is nothing to override, keeping the
  * object identity React memoization depends on, and never mutates it: the same
- * payload is held by the fetch cache and the upgrade engine's snapshot.
+ * payload is held by the shared list and the upgrade engine's snapshot.
  */
-function outdatedFromRun(run: UpgradeRunRecord): OutdatedResults {
-  const formulae: OutdatedResults["formulae"] = [];
-  const casks: OutdatedResults["casks"] = [];
-  for (const pkg of run.packages) {
-    const row = {
-      name: pkg.name,
-      current_version: pkg.to ?? "",
-      installed_versions: pkg.from ? [pkg.from] : [],
-      pinned: pkg.pinned === true,
-    };
-    if (pkg.isCask) casks.push({ ...row, token: pkg.name });
-    else formulae.push(row);
-  }
-  return { formulae, casks };
-}
-
 function applyPinOverridesToResults(
   results: OutdatedResults | undefined,
   overrides: ReadonlyMap<string, boolean>,

@@ -93,6 +93,14 @@ describe("menu bar title", () => {
     expect(menuBarTooltip(0, 3)).toBe("0 services running \u00b7 3 upgrades");
   });
 
+  it("uses a different title for the same counts while a run is live", () => {
+    const live = { id: "run" } as Parameters<typeof menuBarTitle>[2];
+    expect(menuBarTitle(2, 3, live)).not.toBe(menuBarTitle(2, 3));
+    expect(menuBarTitle(2, 0, live)).not.toBe(menuBarTitle(2, 0));
+    expect(menuBarTitle(0, 0, live)).not.toBe(menuBarTitle(0, 0));
+    expect(menuBarTitle(0, 0, live)).toBeTruthy();
+  });
+
   it("leaves the Upgrades section title plain, since All Upgrades carries the total", () => {
     expect(menuBarUpgradesSectionTitle()).toBe("Upgrades");
   });

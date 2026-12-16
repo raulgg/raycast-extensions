@@ -4,10 +4,11 @@
  *
  * Homebrew has no way to notify us when a service's state changes, so services
  * stay on the command's one-minute `interval`, with an optimistic `mutate`
- * after each action. Upgrades are not polled that often: the list is cached
- * for about 1 hour (`menu-bar-upgrades`), and "Refresh upgrades" fetches
- * immediately. Neither path runs `brew update`. Service names stay on the
- * first screen. Start, Stop, Restart, and Manage Services live in All
+ * after each action. The upgrade list is the record Show Upgrades also
+ * paints. A tick reads it and does not run brew. Brew runs when that record
+ * is missing, the Greedy Upgrades flag does not match, or Refresh is used.
+ * Refresh runs the full check: outdated, brew update, outdated. Service names
+ * stay on the first screen. Start, Stop, Restart, and Manage Services live in All
  * Services. Pending packages share one Upgrades section. The section title
  * stays Upgrades. All Upgrades · N, Formulae · N, and Casks · M are
  * submenus, and Pinned · M follows them. A kind with nothing unpinned is
@@ -103,7 +104,7 @@ export default function Command() {
   return (
     <MenuBarExtra
       icon={MENU_ICON}
-      title={menuBarTitle(running.length, upgradeCount)}
+      title={menuBarTitle(running.length, upgradeCount, upgrades.liveRun)}
       tooltip={menuBarTooltip(running.length, upgradeCount)}
       isLoading={isLoading || upgrades.isLoading}
     >
@@ -172,9 +173,9 @@ export default function Command() {
           icon={Icon.Repeat}
           onAction={async () => {
             // Return the promise. A click closes the menu and unloads the
-            // command; without the await the outdated fetch dies and the
-            // one-hour snapshot stays on screen. Services run after, so the
-            // two brew processes do not take Homebrew's lock from each other.
+            // command; without the await the shared fetch dies. Services run
+            // after, so the two brew processes do not take Homebrew's lock
+            // from each other.
             // A live upgrade holds the brew lock. Refresh services, and leave
             // the upgrade list until that run finishes.
             if (showUpgradeCount && !upgrades.liveRun) {

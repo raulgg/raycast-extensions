@@ -12,6 +12,7 @@ import {
   type UpgradePackage,
   type UpgradeSummary,
 } from "./brew/upgrade";
+import { relaunchServicesMenu } from "./relaunch-menu";
 import { isBackgroundLaunch } from "./toast";
 import {
   claimRun,
@@ -43,6 +44,7 @@ export async function runTrackedOutdatedUpgrade(options: {
   const owner = "in-view";
   const claimed = await claimRun(queued.id, owner);
   if (!claimed) return undefined;
+  await relaunchServicesMenu();
 
   let chain: Promise<void> = Promise.resolve();
   const update = (mutate: (run: UpgradeRunRecord) => UpgradeRunRecord) => {
@@ -89,6 +91,7 @@ export async function runTrackedOutdatedUpgrade(options: {
       const current = await readUpgradeRun();
       if (!current || current.id !== claimed.id || current.owner !== owner) return;
       await writeUpgradeRun({ ...current, phase, heartbeatAt: Date.now() });
+      await relaunchServicesMenu();
     });
     await chain;
   }

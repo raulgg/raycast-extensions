@@ -1,13 +1,9 @@
 /**
  * Upgrade count for the services menu bar.
  *
- * That command relaunches about once a minute so service state stays current.
- * `brew outdated` does not: it is only as fresh as the last `brew update`, and
- * running it on every tick would spend that cost on a number that rarely
- * changes. The list and the time of the last check are kept and reused until
- * they are 1 hour old, including a check that failed — otherwise the
- * one-minute service tick would run `brew outdated` on every launch.
- * "Refresh upgrades" passes `force` and fetches immediately.
+ * The menu bar and Show Upgrades paint the shared list in `outdated-list.ts`.
+ * This module still owns the title, the counts, and the pin overlay. The hour
+ * snapshot below is no longer on that path; nothing in the commands writes it.
  *
  * This path never runs `brew update`. It calls `brewFetchOutdated` with
  * `skipUpdate`, which sets `HOMEBREW_NO_AUTO_UPDATE` so Homebrew does not
@@ -25,6 +21,7 @@
 
 import { Cache } from "@raycast/api";
 import { BrewLockError, ensureError, getErrorMessage, isBrewLockError } from "./errors";
+import type { UpgradeRunRecord } from "./upgrade-run";
 import { brewFetchOutdated } from "./brew/fetch";
 import { brewPinnedIdentifiersSync, isPinnedPackage, normalizeOutdatedResults } from "./brew/helpers";
 import { brewLogger } from "./logger";
@@ -84,12 +81,23 @@ const inflight = new Map<string, Promise<MenuBarUpgradesLoad>>();
  * the title is just the service count, and at zero services it stays empty —
  * unless upgrades are waiting, in which case the service count is shown as 0
  * so the arrow is never the only number.
+ *
+ * A live run changes the title for the same counts, so the closed bar shows
+ * the upgrade in progress. The mark is not a contract.
  */
-export function menuBarTitle(runningServices: number, upgradeCount: number | undefined): string | undefined {
-  if (upgradeCount !== undefined && upgradeCount > 0) {
-    return `${runningServices} \u2191${upgradeCount}`;
-  }
-  return runningServices > 0 ? `${runningServices}` : undefined;
+export function menuBarTitle(
+  runningServices: number,
+  upgradeCount: number | undefined,
+  liveRun?: UpgradeRunRecord,
+): string | undefined {
+  const idle =
+    upgradeCount !== undefined && upgradeCount > 0
+      ? `${runningServices} \u2191${upgradeCount}`
+      : runningServices > 0
+        ? `${runningServices}`
+        : undefined;
+  if (!liveRun) return idle;
+  return idle === undefined ? "\u21bb" : `${idle} \u21bb`;
 }
 
 /** "Homebrew Services" until there is an upgrade count to name. */

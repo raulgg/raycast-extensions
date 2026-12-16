@@ -1,22 +1,28 @@
 /**
  * Menu-bar upgrade list.
  *
- * Paints from the cached snapshot immediately, and fetches only when that
- * snapshot is missing, was taken under a different Greedy Upgrades setting,
- * or the last check — success or failure — is at least 1 hour old. No toast
- * and no HUD: a background launch throws on toast, and the refresh itself is
- * supposed to stay quiet.
+ * Paints the shared outdated record. A one-minute launch re-reads that
+ * record, the pin directories, and removals. Brew runs only when the record
+ * is missing, its Greedy Upgrades flag does not match, or Refresh is used.
+ * A live run holds Homebrew's lock, so a tick during a run does not fetch.
+ *
+ * No toast and no HUD: a background launch throws on toast.
  */
 
 import { useCallback, useEffect, useState } from "react";
+import { withCurrentPins } from "../utils/menu-bar-upgrades";
 import {
-  loadMenuBarUpgrades,
-  peekMenuBarUpgrades,
-  withCurrentPins,
-  type MenuBarUpgradesLoad,
-} from "../utils/menu-bar-upgrades";
+  failureToError,
+  outdatedFetchInFlight,
+  outdatedFromRun,
+  outdatedListForGreedy,
+  readOutdatedList,
+  refreshOutdatedList,
+  type OutdatedListRecord,
+} from "../utils/outdated-list";
 import { readRemoved, subscribeRemoved, subtractRemoved } from "../utils/outdated-removed";
 import { clearFinishedRun, readLiveRun, readUpgradeRun, type UpgradeRunRecord } from "../utils/upgrade-run";
+import { wait } from "../utils/async";
 import type { OutdatedResults } from "../utils/types";
 
 interface MenuBarUpgradesState {
@@ -29,19 +35,9 @@ interface MenuBarUpgradesState {
 }
 
 export function useMenuBarUpgrades(enabled: boolean, greedy: boolean) {
-  const [state, setState] = useState<MenuBarUpgradesState>(() => initialState(enabled, greedy));
-
-  const apply = useCallback((outcome: MenuBarUpgradesLoad) => {
-    if (outcome.status === "disabled") {
-      setState({ isLoading: false });
-      return;
-    }
-    if (outcome.status === "failed") {
-      setState({ isLoading: false, data: outcome.results, error: outcome.error, startedAt: outcome.startedAt });
-      return;
-    }
-    setState({ isLoading: false, data: outcome.results, startedAt: outcome.startedAt });
-  }, []);
+  const [state, setState] = useState<MenuBarUpgradesState>(() =>
+    enabled ? { isLoading: true } : { isLoading: false },
+  );
 
   useEffect(() => {
     if (!enabled) {
@@ -51,31 +47,37 @@ export function useMenuBarUpgrades(enabled: boolean, greedy: boolean) {
     let cancelled = false;
     void (async () => {
       const live = await readLiveRun();
-      const removed = await readRemoved();
       if (cancelled) return;
       if (!live) {
         const stored = await readUpgradeRun();
         if (stored && stored.phase !== "queued" && stored.phase !== "running") await clearFinishedRun();
       }
       if (cancelled) return;
-      if (live) {
-        // A live run holds Homebrew's lock. Paint the snapshot we already
-        // have, minus packages that finished, and do not call brew.
-        const peeked = peekMenuBarUpgrades(greedy);
-        const data =
-          peeked.results && peeked.startedAt !== undefined
-            ? subtractRemoved(peeked.results, removed, peeked.startedAt)
-            : peeked.results;
-        setState({ isLoading: false, data, error: peeked.error, startedAt: peeked.startedAt, liveRun: live });
-        return;
+
+      let record = await readOutdatedList();
+      if (cancelled) return;
+      // A live run holds the lock. Paint what is already published.
+      if (!live && !paintable(record, greedy)) {
+        if (record && outdatedFetchInFlight(record)) {
+          record = await waitForSharedFetch(greedy, () => cancelled);
+        }
+        if (cancelled) return;
+        if (!paintable(record, greedy)) {
+          record = await refreshOutdatedList({ greedy });
+          if (record && outdatedFetchInFlight(record)) {
+            record = (await waitForSharedFetch(greedy, () => cancelled)) ?? record;
+          }
+        }
       }
-      const outcome = await loadMenuBarUpgrades({ enabled: true, greedy });
-      if (!cancelled) apply(outcome);
+      if (cancelled) return;
+      const removed = await readRemoved();
+      if (cancelled) return;
+      setState(toState(record, greedy, removed, live));
     })();
     return () => {
       cancelled = true;
     };
-  }, [enabled, greedy, apply]);
+  }, [enabled, greedy]);
 
   // A removal written in this process (the click is still this command, until
   // the worker owns brew) drops that package without another `brew outdated`.
@@ -92,8 +94,16 @@ export function useMenuBarUpgrades(enabled: boolean, greedy: boolean) {
 
   const refresh = useCallback(() => {
     setState((current) => ({ ...current, isLoading: true }));
-    return loadMenuBarUpgrades({ enabled: true, greedy, force: true }).then(apply);
-  }, [greedy, apply]);
+    return refreshOutdatedList({ greedy }).then(async (record) => {
+      let settled = record;
+      if (outdatedFetchInFlight(settled)) {
+        settled = (await waitForSharedFetch(greedy, () => false)) ?? settled;
+      }
+      const removed = await readRemoved();
+      const live = await readLiveRun();
+      setState(toState(settled, greedy, removed, live));
+    });
+  }, [greedy]);
 
   // After a pin or unpin from the menu: the pin directories changed, the
   // outdated list did not, so re-read pins instead of running `brew outdated`.
@@ -104,14 +114,51 @@ export function useMenuBarUpgrades(enabled: boolean, greedy: boolean) {
   return { ...state, refresh, rereadPins };
 }
 
-function initialState(enabled: boolean, greedy: boolean): MenuBarUpgradesState {
-  if (!enabled) {
-    return { isLoading: false };
+function paintable(record: OutdatedListRecord | undefined, greedy: boolean): boolean {
+  const match = outdatedListForGreedy(record, greedy);
+  return Boolean(match?.results && match.phase && match.startedAt !== undefined);
+}
+
+/**
+ * Another process owns the sequence. Wait until this greedy value has rows,
+ * or until the heartbeat is gone, and do not start brew.
+ */
+async function waitForSharedFetch(greedy: boolean, cancelled: () => boolean): Promise<OutdatedListRecord | undefined> {
+  let record = await readOutdatedList();
+  while (!cancelled() && record && outdatedFetchInFlight(record)) {
+    if (paintable(record, greedy)) return record;
+    await wait(400);
+    record = await readOutdatedList();
   }
-  const peeked = peekMenuBarUpgrades(greedy);
-  // Stay loading until the removal read is applied, even when the snapshot is
-  // fresh. The menu bar unloads as soon as loading flips to false, which would
-  // cancel that read, and clearing the peeked list would blink the arrow off
-  // the title for the length of it. The peeked count stays up meanwhile.
-  return { isLoading: true, data: peeked.results, error: peeked.error };
+  return record;
+}
+
+function toState(
+  record: OutdatedListRecord | undefined,
+  greedy: boolean,
+  removed: Map<string, number>,
+  live: UpgradeRunRecord | undefined,
+): MenuBarUpgradesState {
+  const match = outdatedListForGreedy(record, greedy);
+  const error = match?.failure ? failureToError(match.failure) : undefined;
+  if (match?.results && match.startedAt !== undefined) {
+    const pinned = withCurrentPins(match.results);
+    return {
+      isLoading: false,
+      data: subtractRemoved(pinned, removed, match.startedAt),
+      error,
+      startedAt: match.startedAt,
+      liveRun: live,
+    };
+  }
+  if (live) {
+    const pinned = withCurrentPins(outdatedFromRun(live));
+    return {
+      isLoading: false,
+      data: subtractRemoved(pinned, removed, live.queuedAt),
+      startedAt: live.queuedAt,
+      liveRun: live,
+    };
+  }
+  return { isLoading: false, error, liveRun: live };
 }

@@ -17,7 +17,8 @@ import { OutdatedList, statusIcon } from "./components/outdatedList";
 function UpgradeContent() {
   const [filter, setFilter] = useState(InstallableFilterType.all);
   // The upgrade runs its own brew update, so skip the hook's background refresh:
-  // brew does not support concurrent processes.
+  // brew does not support concurrent processes. A ready shared list is painted
+  // as-is; this command does not replace it with a skip-update fetch.
   const { isLoading, data, error, revalidate } = useBrewOutdated({ backgroundRefresh: false });
   const upgrade = useBrewUpgrade();
   const { upgradeAll } = upgrade;

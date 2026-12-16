@@ -17,6 +17,7 @@ import { ensureError, upgradeSkipReason } from "./errors";
 import { forgetUpgraded } from "./outdated-removed";
 import { copyLogsAction, isBackgroundLaunch, showActionToast, showBrewFailureToast } from "./toast";
 import type { Cask, Nameable } from "./types";
+import { relaunchServicesMenu } from "./relaunch-menu";
 import { linkAbortSignals } from "./upgrade-runner";
 import {
   claimRun,
@@ -55,6 +56,7 @@ export async function execUpgrade(
     });
     claimed = await claimRun(queued.id, "in-view");
     if (!claimed) return "aborted";
+    await relaunchServicesMenu();
   }
 
   const name = brewName(item);
@@ -131,6 +133,7 @@ export async function execUpgrade(
           heartbeatAt: Date.now(),
           packages: current.packages.map((pkg) => ({ ...pkg, status })),
         });
+        await relaunchServicesMenu();
       }
     }
   }
