@@ -13,6 +13,7 @@ vi.mock("../utils", () => ({
   brewTapCommand: (...args: string[]) => args.join(" "),
   ensureError: (err: unknown) => err,
   execBrew: (...args: unknown[]) => execBrew(...args),
+  isBackgroundLaunch: () => false,
   isCask: () => false,
   showBrewFailureToast: async () => undefined,
   thirdPartyTapOf: () => "kitlangton/tap",
